@@ -1,0 +1,18 @@
+{
+  "title": "请假审批示例系统（Toy Full-Stack Demo）",
+  "summary": "这是一个用于演示 codemap 静态代码图谱与业务精讲的虚构全栈示例系统。员工在前端页面提交请假申请并查看审批进度，后端接口校验天数后读写请假记录表，并在审批通过或退回时发送外部通知。",
+  "tech_stack": ["Vue 3", "TypeScript", "FastAPI", "Python", "SQL"],
+  "layer_descriptions": {
+    "src/views": "前端请假页面与按钮交互层。",
+    "src/api": "前端请求封装层，负责拼接接口路径并发送 HTTP 请求。",
+    "app/api": "后端 HTTP 路由入口层，负责读取当前用户与注入数据库连接。",
+    "app/services": "请假核心业务层，校验请假天数、审批状态流转并触发外部通知。",
+    "app/repositories": "数据持久化层，负责读写 leave_requests 数据表。"
+  },
+  "findings": [
+    {
+      "title": "示例项目结构清晰，前后端 3 条接口全部打通",
+      "detail": "leave-demo-web 与 leave-demo-api 通过 /api/v1/leaves 前缀完成自动配对，无孤立路由。"
+    }
+  ]
+}

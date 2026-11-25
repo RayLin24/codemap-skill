@@ -1,0 +1,138 @@
+---
+name: codemap
+description: >-
+  全局代码图谱与业务调用链说明书（兼容旧名 module-map）：对任意单仓或前后端配对全栈项目做本地确定性
+  AST 静态建图、Import 作用域幽灵边清洗、入口到数据库表的多跳调用树提取、前后端路由自动拼接，
+  再由并行 Agent 读源码写出通俗直白的中文业务精讲（30 秒看懂、举例、
+  带判断和循环的业务流程图、每步挂代码行号、关键规则、踩坑、术语小抄、状态流转、库表读写），
+  双载体产出项目内 .codemap/MODULES.md + flows/*.md
+  与离线交互式网页看板 codemap.html（自动写入 .git/info/exclude，零污染 Git）。
+  Use when the user invokes /codemap, /module-map, or asks to understand codebase modules,
+  call chains, business logic, code flow, impact analysis, or "代码图谱 / 模块地图 / 梳理调用链路 /
+  理清业务逻辑和代码流程 / 改 X 会影响谁".
+---
+
+# codemap（代码图谱与全栈业务调用链）
+
+本技能帮助用户（包括刚接手陌生项目的新人）在任意代码仓库中**一眼看清每个模块的业务逻辑、端到端代码调用链路、核心判断规则、状态机流转以及数据库表读写**。
+
+- **默认输出目录**：当前项目根下的 `<repo>/.codemap/`，脚本会自动将 `.codemap/` 写入 `.git/info/exclude`，**绝不修改 `.gitignore`，绝不污染 `git status`**。
+- **自动全栈联动**：若检测到同父目录或同工作区存在配对的前后端仓库（如 `*-web` + `*-api`、`frontend` + `backend`），默认自动打通 **「前端页面 → axios/fetch 请求 → 后端接口 → Service 业务规则 → Repository/Mapper → 数据库表」** 完整故事线（若只需单仓加 `--single`）。
+- **单源双交付**：所有 AI 撰写的中文精讲落盘为 `.codemap/narrative/_overview.json` 与 `.codemap/narrative/<feature_key>.json`（每个模块独立文件，天然支持并行子 Agent 无冲突写入与断点续写），最后通过 `render` 命令一键同步编译出：
+  1. `.codemap/MODULES.md`（全局导航手册）
+  2. `.codemap/flows/<feature_key>.md`（每个业务模块的完整图文拆解）
+  3. `.codemap/codemap.html`（单文件离线交互式产品说明书，支持搜索中文/接口/表名，右上角切换 `Cursor / VS Code / IDEA / PyCharm / WebStorm` 点击任意步骤直达源码行）
+
+---
+
+## 工作流路由（按用户意图选一种）
+
+| 场景 | 触发示例 | 执行流程 |
+|---|---|---|
+| **① 全景摸底（默认）** | `/codemap`、「帮我梳理这个项目的代码图谱和调用链」 | 走「全景建图与全模块精讲流程」 |
+| **② 单模块/单接口深潜（trace）** | 「理清请假审批模块的业务逻辑和代码流程」「追踪 `POST /api/v1/leaves` 链路」 | 走「单点深潜流程」 |
+| **③ 变更影响面反查（impact）** | 「改 `leave_service.py::approve_leave` 会影响哪些接口和页面？」 | 走「影响面反查流程」 |
+| **④ 代码更新后增量同步（sync）** | 「更新代码图谱」「同步一下 codemap」 | 跑 `analyze` 查看 `stale_features`，**只重读并更新变动的模块 JSON**，再 `render` |
+
+---
+
+## 流程一：全景建图与全模块精讲（默认）
+
+### 第 1 步：静态建图、幽灵边清洗与全栈调用树提取
+
+用本技能目录下的 `scripts/codemap.py` 执行分析（未指定仓库时默认当前工作目录 `.`）：
+
+```bash
+python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"
+```
+
+- 依赖 `uvx`（用于零安装拉起固定版本 `graphifyy[sql]==0.9.102`，纯本地离线 AST，不消耗 LLM API）。
+- 常用参数见 [reference.md](reference.md)：`--single`（强制单仓）、`--frontend <dir> --backend <dir>`（手动配对）、`--skip-graphify`（跳过 AST 重扫仅重聚合）、`--force`（强制全量重扫）、`--outside`（改存到仓库外 `<父目录>/.codemap/<仓库名>`）。
+- 脚本运行结束后会打印 `missing_narratives`（尚未写通俗精讲的模块）与 `stale_features`（自上次运行后源码发生改动的模块）。
+
+### 第 2 步：读静态事实骨架，规划并行分批精讲
+
+阅读 `<repo>/.codemap/MODULES.skeleton.md`，核对：
+- 系统分层、源码规模、识别出的所有业务功能键（`feature_key`）；
+- 每个功能已自动提取好的：**前端页面入口、前后端匹配接口、Entry-to-Sink 多跳调用树、识别到的数据库表与外部能力、状态常量**。
+
+> **写作铁律（防编造 + 说人话）**：
+> 1. **只写读过的源码事实**：文件、行号、函数名、接口路径、表名、数字（超时、重试次数、保留天数）必须来自静态骨架或你实际读过的源码，禁止猜想。
+> 2. **用通俗直白的大白话说人话**：像跟刚来的同事当面讲，不用术语，说得连贯、简单、短。
+>    - 短句，一句一个意思，超过 40 字就拆开；主语用「你 / 业务人员 / 管理员 / 系统 / AI」。
+>    - 说明文字里**不出现**函数名、类名、字段名、表名、接口路径、英文缩写。这些只放进 `code`、`tables`、`key_steps`、`sequence_mermaid` 字段。
+>    - 不用黑话：编排、链路、闭环、兜底、赋能、落库、乐观锁、幂等、异步作业、管线、租约、降级……都换成大白话（例如「乐观锁」→「别人刚改过就先拦下，把最新内容带回来」）。
+>    - 绕不开的业务词（如「审批流」「配额」）放进 `glossary`，用一句大白话解释，页面上会自动给它加悬停说明。
+> 3. **按业务流程写，不按代码分层写**：`flow` 的每一步是用户能感知的一个业务动作（谁做了什么 → 系统判断了什么 → 结果是什么）。判断写成 `decision`（是/否两条路），重复做的写成 `loop`。「前端调接口」「路由转给服务」这种代码搬运不算一步，它们放进技术视角 `key_steps`。
+> 4. **「为什么」只写不显然的**：`why` 一句话（≤ 30 字），讲这样设计是防什么问题；显而易见的不写。
+> 5. **要素齐全**（schema 见 [reference.md](reference.md#narrative-json-schema)）：`one_liner`、`tldr`（3 条）、`example`（一个具体例子）、`flow`（每步挂 `code` 行号）、`rules`、`pitfalls`、`glossary`；外加给改代码的人看的技术视角 `key_steps` + `sequence_mermaid`，以及 `state_machine`（如有）、`tables`。
+> 6. **写完按通俗标准自查一遍**：逐条读每个说明字段，删掉术语、套话和重复；问自己「不懂代码的业务同事能读懂吗」，读不懂就重写。
+
+### 第 3 步：并行派发子 Agent，为每个模块写 `narrative/<key>.json`
+
+- **小项目（待写模块 ≤ 5 个）**：主 Agent 逐个精读关键源码并写入 `.codemap/narrative/<key>.json` 和 `_overview.json`。
+- **中大项目（待写模块 > 5 个）**：**必须使用子 Agent 并行分批处理**（每批 3～5 个模块，互不冲突，因为每个模块各自写独立的 `.codemap/narrative/<key>.json` 文件！）。
+- 给每个子 Agent 清晰下发：
+  - `codemap.json` 或 `trace <key>` 输出的调用树路径；
+  - 前后端仓库根目录绝对路径；
+  - 它负责的 3～5 个 `feature_key`；
+  - 精确 JSON Schema（见 [reference.md](reference.md#narrative-json-schema)）与要求：**必须实际读入口文件、核心 Service/Domain 函数及 Repository/Mapper 源码，产出通俗中文精讲并直接落盘为 `.codemap/narrative/<key>.json`**；
+  - 上面第 2 步的写作铁律原文（尤其是「说人话」和「按业务流程写」两条），并要求它落盘前按通俗标准自查改一遍；
+  - 可参考的范例：已按新写法写好的模块 JSON（如本技能仓库内的 `examples/` 范例或项目里已有的 `narrative/<sample>.json`）。
+- 同时由主 Agent（或单独子 Agent）汇总全局架构，写入 `.codemap/narrative/_overview.json`（含 3 分钟项目总览、技术栈标签、每个架构层的通俗职责、3～5 条架构体检发现）。
+
+### 第 4 步：编译全套交付物并自检
+
+全部 `narrative/*.json` 落盘后，运行渲染器一键同步生成 Markdown 与交互式网页看板：
+
+```bash
+python "<skill-dir>/scripts/codemap.py" render "<仓库路径>"
+```
+
+自查 4 项：
+1. 运行 `python "<skill-dir>/scripts/codemap.py" status "<仓库路径>"`，确认 `MISSING (0)` 且 `OVERVIEW: yes`；
+2. 确认 `.codemap/codemap.html`、`.codemap/MODULES.md` 及 `.codemap/flows/*.md` 均已生成；
+3. 检查仓库 `git status --short` 与运行前完全一致（验证 `.git/info/exclude` 生效、零污染 Git）；
+4. 向用户简洁汇报：
+   - 交互看板 `.codemap/codemap.html` 与总览文档 `.codemap/MODULES.md` 的可点击链接；
+   - 覆盖了多少模块、打通了多少前后端全栈链路、识别了多少张核心表、清洗了多少幽灵误连边；
+   - 3～5 条最值得关注的架构与代码体检发现。
+
+---
+
+## 流程二：单模块 / 单接口业务链路深潜（`trace`）
+
+当用户问「帮我理清 `<某模块/某接口/某页面>` 的业务逻辑和代码流程」时：
+
+1. 若 `.codemap/codemap.json` 不存在，先执行一次 `analyze`（通常十几秒到 1 分钟）；
+2. 运行命令导出精确多跳调用树与库表清单：
+   ```bash
+   python "<skill-dir>/scripts/codemap.py" trace "<模块键或URL片段>" --repo "<仓库路径>"
+   ```
+3. 顺着调用树**逐跳精读真实源码**（前端触发点 → 接口层 → Service 编排 → 领域算法/分支条件 → Repository/SQL 表读写/外部服务调用）；
+4. 在回复中用新手能秒懂的方式讲清 **业务故事 → 端到端 Mermaid 时序图 → 逐步代码行号对照 → 核心判断规则与异常分支 → 读写库表与状态变化**；
+5. 同时将补充完善后的结果更新进 `.codemap/narrative/<key>.json` 并跑一次 `render`，让网页看板和 `flows/<key>.md` 永久沉淀下来。
+
+---
+
+## 流程三：变更影响面反查（`impact`）
+
+当用户问「改 `<函数 / 类 / 文件 / 表>` 会影响哪些模块、接口和前端页面」时：
+
+1. 运行反向爆炸半径命令：
+   ```bash
+   python "<skill-dir>/scripts/codemap.py" impact "<符号名或 文件::符号>" --repo "<仓库路径>" --depth 4
+   ```
+2. 结合返回的直接调用方、上游后端接口与跨仓匹配到的前端调用点，抽读关键调用处源码核实（尤其警惕动态调用、反射、事件总线、同名字符串拼接）；
+3. 按「受影响前端页面 → 受影响后端接口 → 直接依赖代码位置（含 `file:line`）→ 回归验证建议」结构清晰汇报。
+
+---
+
+## 流程四：增量更新（`sync`）
+
+当项目已有 `.codemap/` 且代码有了新提交或本地改动时：
+
+1. 运行 `python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"`（依托 `graphify` 增量缓存，通常只需数秒）；
+2. 查看输出的 `stale_features` 与 `missing_narratives`；
+3. **只重读并更新变动的模块 JSON**（未改动模块的 `narrative/*.json` 原样保留，省时省 Token）；
+4. 运行 `render` 同步刷新 `MODULES.md`、`flows/*.md` 和 `codemap.html`。

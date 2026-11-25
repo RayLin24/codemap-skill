@@ -1,0 +1,120 @@
+{
+  "zh_name": "请假申请与审批",
+  "menu_group": "人事管理",
+  "roles": "普通员工、审批人",
+  "one_liner": "员工提交请假申请后进入待审批状态，审批人同意或退回后系统更新状态并发送通知。",
+  "tldr": [
+    "干什么的：提供请假提交、详情查询和同意/退回审批的完整流程。",
+    "怎么用：填写请假天数 → 提交申请 → 查询详情 → 审批人批复 → 发出结果通知。",
+    "记住这一点：单次请假不能超过 15 天，且只有待审批状态的单据才能被批复。"
+  ],
+  "example": "员工小李在页面填好 2 天请假天数并点提交。\n系统校验天数合规后存为待审批单据。\n主管点「同意」后，单据状态改为已通过，并自动向外部通知地址发一条提醒。",
+  "flow": [
+    {
+      "actor": "user",
+      "actor_label": "员工",
+      "title": "填写天数并提交请假单",
+      "desc": "员工在请假页面提交申请，后台识别当前登录人后转交业务层处理。",
+      "code": [
+        { "symbol": "handleSubmit", "file": "src/views/leaves/LeavePage.vue", "line": 8, "repo": "fe", "note": "前端提交入口" },
+        { "symbol": "create_leave", "file": "app/api/routes/leave.py", "line": 19, "repo": "be", "note": "后端建单接口" }
+      ]
+    },
+    {
+      "kind": "decision",
+      "question": "请假天数是否在 1 到 15 天之间？",
+      "yes": "把请假单保存为待审批状态，返回新单号。",
+      "no": "直接拒绝建单并抛出无效天数错误。",
+      "yes_label": "是",
+      "no_label": "否",
+      "why": "防止误填 0 天或超长假期直接入库。",
+      "code": [
+        { "symbol": "submit_leave", "file": "app/services/leave_service.py", "line": 17, "repo": "be", "note": "校验天数并建单" },
+        { "symbol": "insert_request", "file": "app/repositories/leave_repo.py", "line": 11, "repo": "be", "note": "写入数据库" }
+      ]
+    },
+    {
+      "actor": "user",
+      "actor_label": "审批人",
+      "title": "批复请假申请并触发通知",
+      "desc": "审批人点同意或退回后，系统更新单据状态并向外部服务发送结果提醒。",
+      "code": [
+        { "symbol": "handleApprove", "file": "src/views/leaves/LeavePage.vue", "line": 13, "repo": "fe", "note": "前端审批触发" },
+        { "symbol": "approve_leave", "file": "app/services/leave_service.py", "line": 26, "repo": "be", "note": "校验待审并更新状态" }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "title": "单次天数上限 15 天",
+      "desc": "请假天数必须大于 0 且不超过 15 天，否则直接拦截。",
+      "code": { "symbol": "submit_leave", "file": "app/services/leave_service.py", "line": 17, "repo": "be" }
+    },
+    {
+      "title": "仅待审批单据可批复",
+      "desc": "审批前会先查询原单据状态，非待审批状态的单据不允许重复处理。",
+      "code": { "symbol": "approve_leave", "file": "app/services/leave_service.py", "line": 26, "repo": "be" }
+    }
+  ],
+  "pitfalls": [
+    {
+      "title": "重复审批会报错",
+      "desc": "同一张单据已经同意或退回后再次点击审批，系统会抛出已处理异常。",
+      "code": { "symbol": "approve_leave", "file": "app/services/leave_service.py", "line": 30, "repo": "be" }
+    }
+  ],
+  "glossary": [
+    { "term": "待审批", "plain": "员工已经提交但主管还没点同意或退回的状态。" }
+  ],
+  "key_steps": [
+    {
+      "title": "页面发起请假提交",
+      "layer": "frontend",
+      "plain_desc": "页面调用前端接口封装发起提交请求，并在创建后拉取详情。",
+      "symbol": "handleSubmit",
+      "file": "src/views/leaves/LeavePage.vue",
+      "line": 8,
+      "repo": "fe"
+    },
+    {
+      "title": "后端接口接收建单请求",
+      "layer": "api",
+      "plain_desc": "注入当前用户与数据库连接后调用业务层建单。",
+      "symbol": "create_leave",
+      "file": "app/api/routes/leave.py",
+      "line": 19,
+      "repo": "be"
+    },
+    {
+      "title": "业务层校验并写入数据库",
+      "layer": "service",
+      "plain_desc": "校验天数在合法范围内，然后写入请假单记录表。",
+      "symbol": "submit_leave",
+      "file": "app/services/leave_service.py",
+      "line": 17,
+      "repo": "be"
+    },
+    {
+      "title": "审批更新状态并通知外部服务",
+      "layer": "external",
+      "plain_desc": "更新状态为已通过或已退回后，向外部回调地址发送通知。",
+      "symbol": "_notify_result",
+      "file": "app/services/leave_service.py",
+      "line": 37,
+      "repo": "be"
+    }
+  ],
+  "sequence_mermaid": "sequenceDiagram\n  participant U as 页面\n  participant API as 后端接口\n  participant SVC as 请假服务\n  participant DB as 数据库\n  participant EXT as 外部通知\n  U->>API: 提交请假单\n  API->>SVC: 校验天数\n  SVC->>DB: 保存待审批记录\n  U->>API: 发起审批\n  API->>SVC: 校验待审状态\n  SVC->>DB: 更新审批结果\n  SVC->>EXT: 发送结果通知",
+  "state_machine": {
+    "states": [
+      { "code": "pending", "desc": "待审批" },
+      { "code": "approved", "desc": "已通过" },
+      { "code": "rejected", "desc": "已退回" }
+    ],
+    "mermaid": "stateDiagram-v2\n  [*] --> pending: 提交申请\n  pending --> approved: 审批通过\n  pending --> rejected: 审批退回"
+  },
+  "tables": [
+    { "name": "leave_requests", "ops": "R/W", "desc": "请假申请记录表：存储申请人、天数与审批状态" }
+  ],
+  "external_deps": ["外部HTTP接口（结果通知）"]
+}

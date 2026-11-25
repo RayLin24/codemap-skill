@@ -1,0 +1,60 @@
+{
+  "name": "codemap",
+  "aliases": [
+    "module-map"
+  ],
+  "kind": "agent-skill",
+  "summary": "Deterministic local AST call-graph extraction, ghost-edge pruning, full-stack route matching, and plain-language interactive codebase manual generator.",
+  "entrypoint": "SKILL.md",
+  "cli": "scripts/codemap.py",
+  "files": [
+    "SKILL.md",
+    "reference.md",
+    "README.md",
+    "NOTICE",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "manifest.json",
+    "scripts/codemap.py",
+    "scripts/callgraph.py",
+    "scripts/extractors.py",
+    "scripts/render.py",
+    "scripts/open_jetbrains.py",
+    "templates/viewer_template.html"
+  ],
+  "runtime_dependencies": {
+    "python": ">=3.10 (stdlib only in bundled scripts)",
+    "required_for_analyze": [
+      {
+        "name": "uvx",
+        "purpose": "Invokes pinned graphifyy[sql]==0.9.102 for offline Tree-sitter AST extraction (skipped with --skip-graphify)"
+      },
+      {
+        "name": "graphifyy[sql]==0.9.102",
+        "license": "Apache-2.0",
+        "purpose": "Local AST & SQL extraction without LLM API calls"
+      }
+    ],
+    "optional": [
+      {
+        "name": "git",
+        "purpose": "Adds .codemap/ to .git/info/exclude and detects changed files for incremental stale_features"
+      }
+    ]
+  },
+  "supported_stacks": [
+    "Python (FastAPI / Flask)",
+    "Java / Kotlin (Spring Boot + Maven multi-module + MyBatis / JPA)",
+    "TypeScript / JavaScript / Vue / React (nested router + axios/fetch route matching)"
+  ],
+  "platform_support": {
+    "cli_analyze_render_trace_impact_status": [
+      "Windows",
+      "macOS",
+      "Linux"
+    ],
+    "viewer_html": "Any modern browser (zero external CDN requests; offline single-file HTML)",
+    "register_ide": "Windows only (HKCU registry via winreg for pycharm://, webstorm://, idea://)"
+  },
+  "license": "Apache-2.0"
+}

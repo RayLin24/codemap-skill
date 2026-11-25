@@ -1,0 +1,4 @@
+[project]
+name = "leave-demo-api"
+version = "0.1.0"
+description = "Synthetic toy FastAPI-style backend for codemap verification"

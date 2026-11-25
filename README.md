@@ -1,0 +1,122 @@
+# codemap
+
+> 全栈代码图谱与业务调用链说明书生成器（Agent Skill + 本地静态分析 CLI）
+
+`codemap` 是一个面向 AI 编程助手（Claude Code / Cursor / Codex 等）与开发者的**本地确定性代码图谱技能**。它先用本地静态语法树引擎（`graphifyy`）与全栈规则提取器梳理项目结构，再由 AI 分模块读源码、编写通俗易懂的中文业务精讲 JSON，最终单源编译出 Markdown 手册与零依赖离线交互式网页看板 `codemap.html`。
+
+## 核心特性
+
+1. **本地离线静态建图 + 幽灵边清洗**：基于 `uvx graphifyy[sql]==0.9.102` 提取 AST，并通过 Import 作用域门控（Import-Scope Gated Call Filtering）过滤同名函数误连（如 `run()`、`load()`、`save()`）。
+2. **前后端全栈自动联动**：自动配对同工作区下的前后端仓库（如 `*-web` + `*-api`，或通过 `--frontend` / `--backend` 手动指定），解析 Vue/React 嵌套路由与 axios/fetch 请求，打通「前端页面 → 接口 → Service → Repository → 数据库表」。
+3. **单源双交付**：所有模块精讲存放在 `.codemap/narrative/<feature_key>.json`，通过 `render` 一键生成：
+   - `.codemap/MODULES.md`（全局模块地图导读）
+   - `.codemap/flows/<feature_key>.md`（单模块流程、规则、状态流转与库表说明）
+   - `.codemap/codemap.html`（单文件离线交互看板，支持搜索与点击跳转编辑器源码行）
+4. **零 Git 污染**：默认将 `.codemap/` 写入 `.git/info/exclude`（不修改项目 `.gitignore`）。
+
+---
+
+## 目录结构
+
+```text
+codemap/
+├── SKILL.md                  # Agent 技能主指令（工作流路由与写作规范）
+├── reference.md              # CLI 参数、Narrative JSON Schema 与排障参考
+├── README.md                 # 本说明文档
+├── THIRD_PARTY_NOTICES.md    # 第三方依赖与图标署名说明
+├── manifest.json             # 技能清单与兼容边界描述
+├── scripts/
+│   ├── codemap.py            # CLI 入口：analyze / render / trace / impact / status / register-ide
+│   ├── callgraph.py          # 幽灵边清洗、模块切分、调用树提取与全栈关联
+│   ├── extractors.py         # Python / Java / Vue / React / SQL 路由与表读写规则提取
+│   ├── render.py             # MODULES.skeleton.md / MODULES.md / flows/*.md / codemap.html 编译
+│   └── open_jetbrains.py     # Windows 独立版 JetBrains IDE URI 协议注册与拉起辅助
+├── templates/
+│   └── viewer_template.html  # 离线交互式网页看板模板（无外部 CDN）
+├── examples/
+│   └── toy-fullstack/        # 虚构玩具示例（用于演示与验证）
+└── tests/
+    └── smoke_test.py         # 基于玩具示例的端到端冒烟测试
+```
+
+---
+
+## 安装与依赖
+
+### 1. 环境依赖
+
+- **Python 3.10+**（`scripts/` 下所有脚本仅使用 Python 标准库，无需 `pip install` 第三方包）。
+- **`uvx`（`uv` 工具链）**：仅 `analyze` 在未传 `--skip-graphify` 时需要，用于拉起固定版本 `graphifyy[sql]==0.9.102`（Apache-2.0）进行本地 AST 提取：
+  - Windows：`winget install astral-sh.uv`
+  - macOS / Linux：`curl -LsSf https://astral.sh/uv/install.sh | sh`
+- **Git（可选）**：用于自动写入 `.git/info/exclude` 与 `status` / `sync` 增量变更检测。
+
+### 2. 作为 Agent Skill 安装
+
+将本仓库目录（或其核心技能目录）复制到你的 Agent 技能目录，例如：
+- Claude Code：`~/.claude/skills/codemap`
+- 通用 Agent 目录：`~/.agents/skills/codemap`
+
+安装后在对话中使用 `/codemap` 或直接要求助手梳理代码图谱与调用链即可触发 `SKILL.md`。
+
+---
+
+## 快速开始（CLI）
+
+```bash
+# 1. 静态建图与调用树提取（自动探测同级前后端仓库）
+python scripts/codemap.py analyze /path/to/your-repo
+
+# 仅扫描单仓 / 手动指定前后端 / 跳过 AST 重扫
+python scripts/codemap.py analyze /path/to/your-repo --single
+python scripts/codemap.py analyze /path/to/workspace --frontend /path/to/web --backend /path/to/api
+python scripts/codemap.py analyze /path/to/your-repo --skip-graphify
+
+# 2. 编译 MODULES.md、flows/*.md 与 codemap.html
+python scripts/codemap.py render /path/to/your-repo
+
+# 3. 追踪指定模块或接口的多跳调用树
+python scripts/codemap.py trace "<feature_key 或 URL 片段>" --repo /path/to/your-repo
+
+# 4. 反向影响面分析
+python scripts/codemap.py impact "<符号名 或 文件::符号>" --repo /path/to/your-repo --depth 4
+
+# 5. 查看精讲覆盖度与变更过期状态
+python scripts/codemap.py status /path/to/your-repo
+```
+
+---
+
+## 兼容范围与已知边界
+
+- **支持技术栈（静态规则增强）**：
+  - Python：FastAPI / Flask 路由前缀、`Depends(...)` 注入、SQL/ORM 表读写提取
+  - Java / Kotlin：Spring Boot 多模块、`@RequestMapping` 拼接、`Service -> ServiceImpl` 穿透、MyBatis/JPA 表读写
+  - TypeScript / JavaScript / Vue / React：嵌套路由表、axios/fetch 路径插值还原
+- **静态分析边界**：动态反射、运行时事件总线、高度封装的动态 SQL 或跨服务 RPC 调用无法仅凭静态 AST 完全识别，需在精讲阶段人工/Agent 读源码核实。
+- **跨平台边界**：
+  - `analyze` / `render` / `trace` / `impact` / `status` 支持 Windows / macOS / Linux。
+  - `codemap.html` 为单文件离线网页，不依赖外部 CDN，支持本地浏览器打开。
+  - `register-ide` 子命令（`scripts/open_jetbrains.py` 注册 `pycharm://`、`webstorm://`、`idea://`）仅适用于 Windows（依赖 `winreg` 写 `HKCU` 注册表）；macOS/Linux 可直接使用 `Cursor` / `VS Code` URI 或由 JetBrains Toolbox 接管协议。
+
+---
+
+## 示例与最小验证
+
+本仓库自带一套**完全虚构的玩具全栈示例**（[`examples/toy-fullstack/`](examples/toy-fullstack/README.md)，迷你请假审批系统），以及自动化冒烟测试脚本 [`tests/smoke_test.py`](tests/smoke_test.py)：
+
+```bash
+python tests/smoke_test.py
+```
+
+测试会在临时目录中初始化本地 Git 仓库，依次验证 `analyze`（含 `uvx graphifyy[sql]==0.9.102` 真实 AST 扫描与全栈配对）、`.git/info/exclude` 零污染、`render` 编译、`trace`、`impact`、`status` 与 `--skip-graphify` 重聚合。
+
+---
+
+## 许可证
+
+本项目采用 [Apache License 2.0](LICENSE) 开源发布。
+
+- 版权所有 © 2026 Ray Lin
+- 完整条款见根目录 [`LICENSE`](LICENSE)
+- 第三方组件与图标署名见 [`NOTICE`](NOTICE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)

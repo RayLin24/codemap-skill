@@ -1,0 +1,186 @@
+# codemap 参考手册
+
+## CLI 命令总览
+
+脚本路径：`<skill-dir>/scripts/codemap.py`（将 `<skill-dir>` 替换为本技能实际安装目录，例如 `~/.claude/skills/codemap` 或 `~/.agents/skills/codemap`）。
+
+```bash
+# 1. 静态建图、幽灵边清洗、前后端自动配对、提取调用树与库表、生成初始看板
+python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"
+
+# 仅单仓分析（关闭同级前后端自动配对）
+python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>" --single
+
+# 手动指定前后端目录配对
+python "<skill-dir>/scripts/codemap.py" analyze "<主目录>" --frontend "<前端路径>" --backend "<后端路径>"
+
+# 跳过 AST 重扫，仅重跑规则提取与调用树聚合（秒级）
+python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>" --skip-graphify
+
+# 2. 合并 narrative/*.json 编译 MODULES.md、flows/*.md 和 codemap.html
+python "<skill-dir>/scripts/codemap.py" render "<仓库路径>"
+
+# 3. 导出指定模块或接口的多跳调用树、全栈配对与库表
+python "<skill-dir>/scripts/codemap.py" trace "<feature_key 或 URL 片段>" --repo "<仓库路径>"
+
+# 4. 反向追踪改动爆炸半径（直达受影响后端接口与前端页面）
+python "<skill-dir>/scripts/codemap.py" impact "<符号名 或 文件::符号>" --repo "<仓库路径>" --depth 4
+
+# 5. 检查图谱覆盖度与 Git 变更过期模块
+python "<skill-dir>/scripts/codemap.py" status "<仓库路径>"
+```
+
+## Narrative JSON Schema
+
+### 1. 全局总览 `.codemap/narrative/_overview.json`
+
+```json
+{
+  "title": "请假与考勤审批系统（示例全栈代码图谱）",
+  "summary": "3 到 5 句大白话总览：系统给谁用、解决什么核心业务问题、前端和后端怎么配合、核心数据流怎么跑。",
+  "tech_stack": ["Vue 3", "TypeScript", "FastAPI", "Python", "PostgreSQL", "Redis"],
+  "layer_descriptions": {
+    "src/views": "全部前端页面与交互弹窗，按业务菜单分目录，用户点击操作从这里发起。",
+    "app/api": "后端 HTTP 接口入口层，负责鉴权、参数校验，然后把请求转交 Service 层。",
+    "app/services": "核心业务编排层，串联校验、规则计算和数据库读写。",
+    "app/repositories": "数据持久化层，负责拼装 SQL 读写数据库表。"
+  },
+  "findings": [
+    {
+      "title": "发现标题（如循环依赖 / 超大文件 / 历史两版本并存）",
+      "detail": "具体文件位置、为什么值得注意及建议。"
+    }
+  ]
+}
+```
+
+### 2. 单模块通俗精讲 `.codemap/narrative/<feature_key>.json`
+
+所有给人读的文字字段（`one_liner`、`tldr`、`example`、`flow` 里的 `title/desc/why/question/yes/no`、`rules`、`pitfalls`、`glossary`、`story`、`state_machine.states[].desc`、`tables[].desc`）都按 SKILL.md 写作铁律第 2 条写：不用术语，不出现函数名/字段名/表名/接口路径。代码位置只放在 `code` 里。
+
+#### 2.1 业务视角（页面默认展示，必填）
+
+```json
+{
+  "zh_name": "请假申请与审批",
+  "menu_group": "人事管理",
+  "roles": "普通员工、部门主管",
+  "one_liner": "一句话（≤ 50 字）：员工提交请假单，系统检查剩余额度后交给主管批复。",
+  "tldr": [
+    "干什么的：让员工在线请假，主管直接通过或退回，并自动扣减可用假期。",
+    "怎么用：选假期类型 → 填起止时间与原因 → 提交申请 → 等主管审核 → 查看结果。",
+    "记住这一点：提交后会先占住对应假期天数，被退回时会自动退回额度。"
+  ],
+  "example": "比如员工小王想下周一请 1 天年假。\n他在请假页选「年假」、填好日期和理由点提交，系统查到他还剩 5 天就建单成功。\n主管打开待办点「同意」后，单据变成已通过，小王剩余年假更新为 4 天。",
+  "flow": [
+    {
+      "actor": "user",
+      "actor_label": "员工",
+      "title": "填写并提交请假单",
+      "desc": "员工选择假期类型和起止日期，填好说明后点提交，页面把申请发给后台。",
+      "why": "提交前先做格式检查，减少无效请求。",
+      "code": [
+        { "symbol": "handleSubmit", "file": "src/views/leaves/LeavePage.vue", "line": 42, "repo": "fe", "note": "表单提交按钮" },
+        { "symbol": "create_leave", "file": "app/api/routes/leave.py", "line": 22, "repo": "be", "note": "接收新建请求" }
+      ]
+    },
+    {
+      "kind": "decision",
+      "question": "剩余假期天数够不够？",
+      "yes": "保存请假单，状态设为待审批。",
+      "no": "直接拦截并提示「可用天数不足」。",
+      "yes_label": "是",
+      "no_label": "否",
+      "why": "避免超额请假后再人工撤单。",
+      "code": [{ "symbol": "submit_leave", "file": "app/services/leave_service.py", "line": 31, "repo": "be" }]
+    },
+    {
+      "kind": "loop",
+      "title": "逐条刷新审批状态",
+      "desc": "如果有多条待审批记录，主管可以逐条点同意或退回。",
+      "steps": [
+        { "actor": "user", "actor_label": "主管", "title": "批复请假单", "desc": "主管查看原因后点击同意，系统记录结果并通知员工。", "code": [] }
+      ]
+    }
+  ],
+  "rules": [
+    { "title": "余额不足直接拦截", "desc": "申请天数大于当前可用假期时，不允许建单。", "code": { "symbol": "submit_leave", "file": "app/services/leave_service.py", "line": 31, "repo": "be" } }
+  ],
+  "pitfalls": [
+    { "title": "重复审批会报错", "desc": "已经同意或退回的单据不能再次审批，系统会直接提示状态已变更。", "code": [] }
+  ],
+  "glossary": [
+    { "term": "可用假期", "plain": "今年还剩下的可以申请休假的天数。" }
+  ],
+  "story": "（可选，页面默认折叠）4~5 句大白话把整条业务讲完，用 \\n 换行。"
+}
+```
+
+- `flow[].actor`：`user`（人）/ `system`（系统自动做）/ `ai`（大模型、智能识别）/ `external`（外部网站或服务）。`actor_label` 可选，用来写具体角色名。
+- `flow` 节点 `kind` 省略时为普通步骤；`decision` 是判断（两条路），`loop` 是一组重复的步骤（`steps` 里可以再放步骤和判断）。普通步骤会自动编号。
+- 一个模块的 `flow` 一般 6~12 个普通步骤，加 1~4 个判断。每步 `code` 挂 1~4 处真实行号，`note` 用几个字说这段代码干什么。
+- `rules` 4~8 条，`pitfalls` 2~5 条，`glossary` 3~8 个词；`code` 可以是单个对象或数组。
+
+#### 2.2 技术视角（页面折叠在「技术视角」里，给改代码的人看）
+
+按代码分层列一次请求经过的关键函数，可以出现函数名，但 `plain_desc` 仍然用短句大白话。
+
+```json
+{
+  "key_steps": [
+    {
+      "title": "页面提交请假表单",
+      "layer": "frontend",
+      "plain_desc": "员工在请假页面选择假期类型与天数，点击提交发起创建请假单请求。",
+      "symbol": "handleSubmit",
+      "file": "src/views/leaves/LeavePage.vue",
+      "line": 42,
+      "repo": "fe"
+    },
+    {
+      "title": "后端校验额度并落盘建单",
+      "layer": "api",
+      "plain_desc": "校验申请人身份后交给业务层检查余额，并写入请假记录表。",
+      "symbol": "create_leave",
+      "file": "app/api/routes/leave.py",
+      "line": 22,
+      "repo": "be"
+    }
+  ],
+  "sequence_mermaid": "sequenceDiagram\n  participant U as 页面\n  participant API as 后端接口\n  participant SVC as 请假服务\n  participant DB as 数据库\n  U->>API: 提交请假单\n  API->>SVC: 检查可用天数\n  SVC->>DB: 保存待审批记录\n  API-->>U: 返回单号与状态",
+  "state_machine": {
+    "states": [
+      { "code": "pending", "desc": "已提交，等待主管审批" },
+      { "code": "approved", "desc": "已同意，额度已扣减" },
+      { "code": "rejected", "desc": "已退回，不扣减额度" }
+    ],
+    "mermaid": "stateDiagram-v2\n  [*] --> pending: 提交请假单\n  pending --> approved: 主管同意\n  pending --> rejected: 主管退回"
+  },
+  "tables": [
+    { "name": "leave_requests", "ops": "R/W", "desc": "请假单记录表：申请人、假期类型、天数、状态和审批人" }
+  ],
+  "external_deps": ["消息通知服务", "Redis 缓存"]
+}
+```
+
+> 旧版字段 `business_rules`（字符串数组）和字符串形式的 `pitfalls` 仍能渲染，但新写的模块请用 `rules` / 对象形式的 `pitfalls`。
+
+> `key_steps[].layer` 可选值：`frontend`（前端页面）、`fe_api`（前端接口封装）、`api`（后端路由/Controller）、`service`（业务编排）、`domain`（领域算法/规则）、`db`（仓储/SQL）、`external`（外部服务/LLM）、`core`（基础支撑）。
+> `key_steps[].repo` 可选值：全栈模式下填 `"fe"` 或 `"be"`，单仓可省略。
+
+## 静态引擎支持的技术栈特性
+
+- **Python (FastAPI / Flask)**：`APIRouter(prefix, tags)`、全局 `api_prefix` 拼接、`Depends(...)` 依赖注入链路补充、仓储默认表名变量 + SQL/ORM 表读写提取、状态常量/Enum 识别。
+- **Java / Kotlin (Spring Boot + Maven 多模块 + MyBatis / JPA)**：多模块 `*/src/main/java` 源码根识别、包路径剥离前缀还原 `controller/service/mapper` 层、类级+方法级 `@RequestMapping` 拼接、`Service 接口 → ServiceImpl` 自动穿透桥接、`Mapper.xml` & `@TableName/@Table` 数据库表读写提取。
+- **Vue / React / TypeScript**：括号栈递归解析嵌套路由表（自动拼接父路由路径、识别空 `path: ''` 默认子页与菜单分组 `meta.title`）、axios/fetch 常量插值还原、入口向下可达性染色（自动把跨命名 API 模块和单页功能归入正确业务模块）。
+- **Import 作用域门控剪枝**：拦截无导入路径支撑的跨文件同名函数误连（如 `run()`、`load()`、`startPolling()`），自动折叠 `_ok()`、`oper_log`、`asRecord()` 等通用横切噪音节点。
+
+## 常见排障
+
+| 现象 | 处理 |
+|---|---|
+| `uvx not found` | Windows 执行 `winget install astral-sh.uv`，macOS/Linux 执行 `curl -LsSf https://astral.sh/uv/install.sh | sh` 后重开终端 |
+| 某业务目录被默认排除 | 加 `--no-default-excludes` 或调整 `--exclude` |
+| 前后端没有自动配对 | 显式传入 `--frontend "<前端路径>" --backend "<后端路径>"` |
+| 修改了规则或代码删减后想完全重建 | 加 `--force` 全量重建 AST 缓存 |
+| 浏览器点代码链接没唤起编辑器 | 切换网页看板右上角的编辑器下拉菜单（`PyCharm + WebStorm` / `PyCharm` / `WebStorm` / `IntelliJ IDEA` / `Cursor` / `VS Code` / `Antigravity`）；若为 Windows 独立安装的 JetBrains IDE 首次使用，执行一次 `python "<skill-dir>/scripts/codemap.py" register-ide` 注册用户级协议（可用 `--uninstall` 卸载） |

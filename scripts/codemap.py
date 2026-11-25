@@ -1,0 +1,342 @@
+"""codemap CLI — Global Code Map, Full-Stack Call Chain & Beginner Business Guide Engine.
+
+Subcommands:
+  analyze [repo]   Extract AST, prune ghost edges, detect full-stack pair, build call
+                   trees & DB table map, write .codemap/ (auto-adds .git/info/exclude).
+  render  [repo]   Compile MODULES.md, flows/*.md, and interactive codemap.html from
+                   codemap.json + narrative/*.json.
+  trace   <query>  Print Entry-to-Sink call trees & DB sinks matching a feature/URL/symbol.
+  impact  <symbol> Reverse blast-radius lookup up to APIs & frontend pages.
+  status  [repo]   Check graph freshness, narrative progress, and changed/stale features.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+# Ensure sibling modules import cleanly regardless of caller CWD
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from callgraph import (  # noqa: E402
+    DEFAULT_EXCLUDES,
+    analyze_single_repo,
+    build_graphify_ast,
+    detect_sibling_pair,
+    ensure_git_exclude,
+    git_changed_files_since,
+    link_fullstack_repos,
+    query_impact,
+)
+from render import format_tree_lines, load_narratives, render_all  # noqa: E402
+
+
+def resolve_out_dir(repo: Path, explicit_out: str | None, outside: bool) -> Path:
+    if explicit_out:
+        return Path(explicit_out).resolve()
+    if outside:
+        return (repo.parent / ".codemap" / repo.name).resolve()
+    return (repo / ".codemap").resolve()
+
+
+def compute_stale_features(prev_data: dict[str, Any] | None, cur_data: dict[str, Any]) -> list[str]:
+    """Identify which features have source file changes since the previous codemap run."""
+    if not prev_data:
+        return []
+    stale: set[str] = set()
+
+    def check_one(prev_r: dict[str, Any], cur_r: dict[str, Any]) -> None:
+        prev_commit = (prev_r.get("git") or {}).get("full_commit") or (prev_r.get("git") or {}).get("commit") or ""
+        changed = git_changed_files_since(Path(cur_r["repo"]), prev_commit)
+        f2f = cur_r.get("file_to_feature") or {}
+        for cf in changed:
+            fk = f2f.get(cf)
+            if fk:
+                stale.add(fk)
+
+    if prev_data.get("mode") == "fullstack" and cur_data.get("mode") == "fullstack":
+        check_one(prev_data["backend"], cur_data["backend"])
+        check_one(prev_data["frontend"], cur_data["frontend"])
+        # Map fe_key -> unified_key
+        fe_to_u = {u.get("fe_key"): uk for uk, u in cur_data["unified_features"].items() if u.get("fe_key")}
+        mapped = set()
+        for s in stale:
+            mapped.add(fe_to_u.get(s, s))
+        return sorted(mapped)
+    elif prev_data.get("mode") != "fullstack" and cur_data.get("mode") != "fullstack":
+        check_one(prev_data, cur_data)
+        return sorted(stale)
+    return []
+
+
+def cmd_analyze(args: argparse.Namespace) -> None:
+    repo = Path(args.repo).resolve()
+    if not repo.is_dir():
+        raise SystemExit(f"repo not found: {repo}")
+
+    out_dir = resolve_out_dir(repo, args.out, args.outside)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "narrative").mkdir(exist_ok=True)
+    excludes = ([] if args.no_default_excludes else list(DEFAULT_EXCLUDES)) + list(args.exclude)
+
+    prev_path = out_dir / "codemap.json"
+    prev_data = None
+    if prev_path.exists():
+        try:
+            prev_data = json.loads(prev_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            prev_data = None
+
+    fe_repo: Path | None = Path(args.frontend).resolve() if args.frontend else None
+    be_repo: Path | None = Path(args.backend).resolve() if args.backend else None
+    if not args.single and not (fe_repo and be_repo):
+        det_fe, det_be = detect_sibling_pair(repo)
+        if det_fe and det_be:
+            fe_repo = fe_repo or det_fe
+            be_repo = be_repo or det_be
+
+    # Ensure .codemap/ is silently excluded in .git/info/exclude (zero git pollution!)
+    if not args.outside:
+        if ensure_git_exclude(repo, ".codemap/"):
+            print(f"[git-exclude] added .codemap/ to {repo.name}/.git/info/exclude")
+
+    if fe_repo and be_repo and fe_repo.is_dir() and be_repo.is_dir():
+        print(f"[fullstack] detected pair: FE={fe_repo.name}  <-->  BE={be_repo.name}")
+        fe_graph_root = out_dir / "graphs" / "frontend"
+        be_graph_root = out_dir / "graphs" / "backend"
+        fe_graph_root.mkdir(parents=True, exist_ok=True)
+        be_graph_root.mkdir(parents=True, exist_ok=True)
+
+        if not args.skip_graphify:
+            print(f"[1/2] AST scanning frontend: {fe_repo.name} ...")
+            build_graphify_ast(fe_repo, fe_graph_root, excludes, args.force)
+            print(f"[2/2] AST scanning backend:  {be_repo.name} ...")
+            build_graphify_ast(be_repo, be_graph_root, excludes, args.force)
+
+        fe_data = analyze_single_repo(fe_repo, fe_graph_root / "graphify-out", max_files=args.max_files, excludes=excludes, repo_role="frontend")
+        be_data = analyze_single_repo(be_repo, be_graph_root / "graphify-out", max_files=args.max_files, excludes=excludes, repo_role="backend")
+        codemap_data = link_fullstack_repos(fe_data, be_data)
+    else:
+        graph_root = out_dir / "graphs" / "repo"
+        graph_root.mkdir(parents=True, exist_ok=True)
+        if not args.skip_graphify:
+            print(f"[AST] scanning {repo.name} ...")
+            build_graphify_ast(repo, graph_root, excludes, args.force)
+        codemap_data = analyze_single_repo(repo, graph_root / "graphify-out", max_files=args.max_files, excludes=excludes)
+
+    stale_features = compute_stale_features(prev_data, codemap_data)
+    codemap_data["stale_features"] = stale_features
+
+    prev_path.write_text(json.dumps(codemap_data, ensure_ascii=False, indent=1), encoding="utf-8")
+    view = render_all(codemap_data, out_dir, stale_features=stale_features)
+
+    m = view["metrics"]
+    missing = [f["key"] for f in view["features"] if not f["has_narrative"]]
+    print(
+        f"OK  mode={view['mode']} features={m['features']} files={m['code_files']} "
+        f"matched_routes={m['matched_routes']} tables={m['tables']} pruned_ghosts={m['pruned_ghosts']}"
+    )
+    print(f"out: {out_dir}")
+    print(f"  viewer:   {out_dir / 'codemap.html'}")
+    print(f"  guide:    {out_dir / 'MODULES.md'}")
+    print(f"  skeleton: {out_dir / 'MODULES.skeleton.md'}")
+    print(f"  missing_narratives ({len(missing)}): {', '.join(missing[:25]) or 'none'}")
+    if stale_features:
+        print(f"  stale_features ({len(stale_features)}): {', '.join(stale_features)}")
+
+
+def cmd_render(args: argparse.Namespace) -> None:
+    repo = Path(args.repo).resolve()
+    out_dir = resolve_out_dir(repo, args.out, args.outside)
+    cm_path = out_dir / "codemap.json"
+    if not cm_path.exists():
+        raise SystemExit(f"codemap.json not found under {out_dir}; run `analyze` first")
+    codemap_data = json.loads(cm_path.read_text(encoding="utf-8"))
+    view = render_all(codemap_data, out_dir, stale_features=codemap_data.get("stale_features", []))
+    done_cnt = sum(1 for f in view["features"] if f["has_narrative"])
+    print(f"RENDERED  narratives={done_cnt}/{len(view['features'])}")
+    print(f"  {out_dir / 'MODULES.md'}")
+    print(f"  {out_dir / 'codemap.html'}")
+    print(f"  {out_dir / 'flows'} ({len(view['features'])} files)")
+
+
+def cmd_trace(args: argparse.Namespace) -> None:
+    repo = Path(args.repo).resolve()
+    out_dir = resolve_out_dir(repo, args.out, args.outside)
+    cm_path = out_dir / "codemap.json"
+    if not cm_path.exists():
+        raise SystemExit(f"codemap.json not found under {out_dir}; run `analyze` first")
+    data = json.loads(cm_path.read_text(encoding="utf-8"))
+    q = args.query.lower()
+
+    features = data["unified_features"] if data.get("mode") == "fullstack" else data["features"]
+    matched = []
+    for k, f in features.items():
+        hay = json.dumps(
+            [k, f.get("name_hints", []), [c.get("path") for c in f.get("be_apis", f.get("call_chains", []))]],
+            ensure_ascii=False,
+        ).lower()
+        if q == k.lower() or q in hay:
+            matched.append((k, f))
+
+    if not matched:
+        print(f"No feature or endpoint matched '{args.query}'. Available features: {', '.join(features.keys())}")
+        return
+
+    for k, f in matched[:5]:
+        print(f"=== FEATURE: {k} ({', '.join(f.get('name_hints', [])[:3])}) ===")
+        if f.get("tables"):
+            print("  DB Tables:", ", ".join(f"{t}[{'/'.join(ops)}]" for t, ops in f["tables"].items()))
+        if f.get("statuses"):
+            print("  Statuses:", ", ".join(f["statuses"][:12]))
+        if f.get("external_services"):
+            print("  Externals:", ", ".join(f["external_services"]))
+        if f.get("fe_pages"):
+            print("  Frontend Pages:")
+            for pg in f["fe_pages"][:8]:
+                print(f"    - {pg['path']} 「{pg['title']}」 -> {pg['file']}")
+        links = f.get("fullstack_links") or []
+        if links:
+            print(f"  Full-Stack Matched Routes ({len(links)}):")
+            for lk in links[:12]:
+                print(f"    * {lk['method']} {lk['be_path']}  (FE {lk['fe_file']}:{lk['fe_line']} -> BE {lk['be_file']}:{lk['be_line']})")
+                for ln in format_tree_lines(lk.get("be_tree"), max_lines=14, hide_noise=not args.show_noise):
+                    print(f"      {ln}")
+        else:
+            apis = f.get("be_apis") or [c for c in f.get("call_chains", []) if c.get("kind") == "api"]
+            print(f"  Backend Endpoints ({len(apis)}):")
+            for ep in apis[:12]:
+                print(f"    * {ep['method']} {ep.get('full_path') or ep.get('path')}  ({ep['file']}:{ep['line']})")
+                for ln in format_tree_lines(ep.get("tree"), max_lines=14, hide_noise=not args.show_noise):
+                    print(f"      {ln}")
+        print()
+
+
+def cmd_impact(args: argparse.Namespace) -> None:
+    repo = Path(args.repo).resolve()
+    out_dir = resolve_out_dir(repo, args.out, args.outside)
+    cm_path = out_dir / "codemap.json"
+    if not cm_path.exists():
+        raise SystemExit(f"codemap.json not found under {out_dir}; run `analyze` first")
+    data = json.loads(cm_path.read_text(encoding="utf-8"))
+
+    graph_dirs: list[tuple[str, Path]] = []
+    if data.get("mode") == "fullstack":
+        graph_dirs.append(("backend", Path(data["backend"]["graph_dir"])))
+        graph_dirs.append(("frontend", Path(data["frontend"]["graph_dir"])))
+    else:
+        graph_dirs.append(("repo", Path(data["graph_dir"])))
+
+    for label, gdir in graph_dirs:
+        if not (gdir / "graph.json").exists():
+            continue
+        res = query_impact(gdir, args.symbol, data, depth=args.depth)
+        if res["seed_count"] == 0:
+            continue
+        print(f"=== IMPACT [{label}] query={res['query']} (matched {res['seed_count']} seeds) ===")
+        for s in res["seeds"]:
+            print(f"  Seed: {s['symbol']} ({s['file']}:{s['line']})")
+        print("  Impacted Features:", ", ".join(res["impacted_features"]) or "none")
+        if res["impacted_apis"]:
+            print("  Impacted Backend APIs:")
+            for a in res["impacted_apis"][:15]:
+                print(f"    - [{a['feature']}] {a['method']} {a['path']} ({a['file']}:{a['line']})")
+        if res["impacted_pages"]:
+            print("  Impacted Frontend Pages / Calls:")
+            for p in res["impacted_pages"][:15]:
+                print(f"    - [{p['feature']}] {p['path']} {p['title']} ({p['file']})")
+        print("  Upstream Callers (depth <= %d):" % args.depth)
+        for sy in res["impacted_symbols"][:25]:
+            print(f"    - [d={sy['depth']} {sy['relation']}] {sy['symbol']} ({sy['file']}:{sy['line']})")
+        print()
+
+
+def cmd_status(args: argparse.Namespace) -> None:
+    repo = Path(args.repo).resolve()
+    out_dir = resolve_out_dir(repo, args.out, args.outside)
+    cm_path = out_dir / "codemap.json"
+    if not cm_path.exists():
+        print(f"NOT_INITIALIZED: {out_dir}")
+        return
+    data = json.loads(cm_path.read_text(encoding="utf-8"))
+    ov, nars = load_narratives(out_dir)
+    feats = list((data["unified_features"] if data.get("mode") == "fullstack" else data["features"]).keys())
+    stale = compute_stale_features(data, data)
+    missing = [k for k in feats if k not in nars]
+    print(f"MODE: {data.get('mode', 'single')}  GENERATED: {data.get('generated_at')}")
+    print(f"OVERVIEW: {'yes' if ov else 'missing'}  NARRATIVES: {len(feats) - len(missing)}/{len(feats)}")
+    print(f"MISSING ({len(missing)}): {', '.join(missing) or 'none'}")
+    print(f"STALE_SINCE_LAST_RUN ({len(stale)}): {', '.join(stale) or 'none'}")
+
+
+def cmd_register_ide(args: argparse.Namespace) -> None:
+    from open_jetbrains import register_windows_protocols
+
+    rows = register_windows_protocols(uninstall=args.uninstall)
+    for r in rows:
+        print(r)
+
+
+def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_an = sub.add_parser("analyze", help="Scan repo(s), prune graph, extract call chains & render")
+    p_an.add_argument("repo", nargs="?", default=".")
+    p_an.add_argument("--out", help="Custom output dir")
+    p_an.add_argument("--outside", action="store_true", help="Write to <parent>/.codemap/<repo> instead of <repo>/.codemap")
+    p_an.add_argument("--single", action="store_true", help="Disable sibling full-stack auto-pairing")
+    p_an.add_argument("--frontend", help="Explicit frontend repo path for full-stack pairing")
+    p_an.add_argument("--backend", help="Explicit backend repo path for full-stack pairing")
+    p_an.add_argument("--exclude", action="append", default=[])
+    p_an.add_argument("--no-default-excludes", action="store_true")
+    p_an.add_argument("--max-files", type=int, default=40)
+    p_an.add_argument("--skip-graphify", action="store_true")
+    p_an.add_argument("--force", action="store_true")
+    p_an.set_defaults(func=cmd_analyze)
+
+    p_rd = sub.add_parser("render", help="Compile MODULES.md, flows/*.md and codemap.html")
+    p_rd.add_argument("repo", nargs="?", default=".")
+    p_rd.add_argument("--out")
+    p_rd.add_argument("--outside", action="store_true")
+    p_rd.set_defaults(func=cmd_render)
+
+    p_tr = sub.add_parser("trace", help="Show Entry-to-Sink call trees for a feature/endpoint/symbol")
+    p_tr.add_argument("query")
+    p_tr.add_argument("--repo", default=".")
+    p_tr.add_argument("--out")
+    p_tr.add_argument("--outside", action="store_true")
+    p_tr.add_argument("--show-noise", action="store_true")
+    p_tr.set_defaults(func=cmd_trace)
+
+    p_im = sub.add_parser("impact", help="Reverse blast-radius analysis for a symbol/file")
+    p_im.add_argument("symbol")
+    p_im.add_argument("--repo", default=".")
+    p_im.add_argument("--out")
+    p_im.add_argument("--outside", action="store_true")
+    p_im.add_argument("--depth", type=int, default=4)
+    p_im.set_defaults(func=cmd_impact)
+
+    p_st = sub.add_parser("status", help="Show codemap coverage & git staleness")
+    p_st.add_argument("repo", nargs="?", default=".")
+    p_st.add_argument("--out")
+    p_st.add_argument("--outside", action="store_true")
+    p_st.set_defaults(func=cmd_status)
+
+    p_reg = sub.add_parser("register-ide", help="Register HKCU pycharm://, webstorm://, idea:// URI handlers on Windows")
+    p_reg.add_argument("--uninstall", action="store_true", help="Remove registered URI handlers")
+    p_reg.set_defaults(func=cmd_register_ide)
+
+    args = ap.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
