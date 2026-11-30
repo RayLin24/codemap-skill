@@ -445,34 +445,153 @@
   .tab-btn.active .tab-cnt { background: var(--accent-soft); color: var(--accent); }
 
   /* Swimlane & Step Walkthrough */
+  .flow-toolbar { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg-switch {
+    display: inline-flex; align-items: center; padding: 2px; border-radius: 8px;
+    background: var(--surface-inset); border: 1px solid var(--border); gap: 2px;
+  }
+  .seg-btn {
+    height: 26px; padding: 0 9px; border: none; border-radius: 6px; background: transparent;
+    color: var(--text-3); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px; transition: all .14s var(--ease);
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active {
+    background: var(--surface); color: var(--accent); box-shadow: var(--shadow-xs);
+  }
+
   .flow-canvas {
-    overflow-x: auto; padding: 14px 10px; background: var(--surface-inset);
+    padding: 16px; background: var(--surface-inset);
     border-radius: var(--radius-md); border: 1px solid var(--border); margin-bottom: 18px;
   }
-  .flow-node { cursor: pointer; transition: opacity .15s; }
-  .flow-node:hover { opacity: .88; }
+  .flow-canvas.is-rail {
+    overflow-x: auto; padding: 16px 14px 14px;
+    scrollbar-gutter: stable;
+  }
+  .flow-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--flow-cols, 4), minmax(0, 1fr));
+    gap: 18px 26px;
+    align-items: stretch;
+  }
+  .flow-canvas.is-rail .flow-grid {
+    display: flex; flex-wrap: nowrap; gap: 26px; width: max-content; min-width: 100%;
+  }
+  .flow-cell {
+    position: relative; display: flex; min-width: 0;
+  }
+  .flow-canvas.is-rail .flow-cell {
+    flex: 0 0 248px; width: 248px;
+  }
+  .flow-node {
+    width: 100%; display: flex; flex-direction: column; text-align: left;
+    padding: 12px 13px 11px; border-radius: 11px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-top: 3px solid var(--lc, var(--accent));
+    box-shadow: var(--shadow-xs); cursor: pointer; color: inherit;
+    transition: border-color .16s var(--ease), box-shadow .16s var(--ease), transform .16s var(--ease), background .16s var(--ease);
+  }
+  .flow-node:hover {
+    border-color: var(--lc, var(--accent)); box-shadow: var(--shadow-sm); transform: translateY(-2px);
+  }
+  .flow-node.active {
+    border-color: var(--lc, var(--accent)); background: var(--lc-soft, var(--accent-soft));
+    box-shadow: 0 0 0 3px var(--ring), var(--shadow-sm);
+  }
+  .flow-node-head {
+    display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: nowrap; min-width: 0;
+  }
+  .flow-step-idx {
+    flex-shrink: 0; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 99px;
+    background: var(--lc, var(--accent)); color: #fff; font-family: var(--mono); font-size: 11px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums;
+  }
+  .flow-layer-pill {
+    font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px;
+    background: var(--lc-soft, var(--accent-soft)); color: var(--lc, var(--accent)); border: 1px solid var(--lc-border, var(--accent-border));
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .flow-node-title {
+    font-size: 13.5px; font-weight: 650; line-height: 1.48; color: var(--text);
+    word-break: break-word; margin-bottom: 10px;
+  }
+  .flow-node-foot {
+    margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-family: var(--mono); font-size: 11.5px; color: var(--text-3); min-width: 0;
+  }
+  .flow-node-sym {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2);
+    font-weight: 500; min-width: 0;
+  }
+  .flow-node-line {
+    flex-shrink: 0; font-size: 11px; padding: 1px 6px; border-radius: 5px;
+    background: var(--surface-inset); border: 1px solid var(--border); color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .flow-node.active .flow-node-line {
+    background: var(--surface); border-color: var(--lc-border); color: var(--lc);
+  }
+
+  /* Directional connectors between flow cards */
+  .flow-arrow {
+    position: absolute; right: -22px; top: 50%; transform: translateY(-50%);
+    width: 18px; height: 18px; display: flex; align-items: center; justify-content: center;
+    color: var(--text-3); pointer-events: none; z-index: 2;
+  }
+  .flow-arrow .arr-down { display: none; }
+  .flow-canvas:not(.is-rail) .flow-grid.cols-4 .flow-cell:nth-child(4n) .flow-arrow,
+  .flow-canvas:not(.is-rail) .flow-grid.cols-3 .flow-cell:nth-child(3n) .flow-arrow,
+  .flow-canvas:not(.is-rail) .flow-grid.cols-2 .flow-cell:nth-child(2n) .flow-arrow {
+    right: 8px; top: auto; bottom: -16px; transform: none;
+    width: 18px; height: 18px; border-radius: 99px;
+    background: var(--surface); border: 1px solid var(--border);
+    box-shadow: var(--shadow-xs);
+  }
+  .flow-canvas:not(.is-rail) .flow-grid.cols-4 .flow-cell:nth-child(4n) .flow-arrow .arr-right,
+  .flow-canvas:not(.is-rail) .flow-grid.cols-3 .flow-cell:nth-child(3n) .flow-arrow .arr-right,
+  .flow-canvas:not(.is-rail) .flow-grid.cols-2 .flow-cell:nth-child(2n) .flow-arrow .arr-right { display: none; }
+  .flow-canvas:not(.is-rail) .flow-grid.cols-4 .flow-cell:nth-child(4n) .flow-arrow .arr-down,
+  .flow-canvas:not(.is-rail) .flow-grid.cols-3 .flow-cell:nth-child(3n) .flow-arrow .arr-down,
+  .flow-canvas:not(.is-rail) .flow-grid.cols-2 .flow-cell:nth-child(2n) .flow-arrow .arr-down { display: inline-block; }
+
+  /* Layer accent variables shared by flow nodes & step cards */
+  .lc-frontend { --lc: var(--purple); --lc-soft: var(--purple-soft); --lc-border: var(--purple-border); }
+  .lc-fe_api   { --lc: var(--cyan);   --lc-soft: var(--cyan-soft);   --lc-border: var(--cyan-border); }
+  .lc-api      { --lc: var(--accent); --lc-soft: var(--accent-soft); --lc-border: var(--accent-border); }
+  .lc-service  { --lc: var(--green);  --lc-soft: var(--green-soft);  --lc-border: var(--green-border); }
+  .lc-domain   { --lc: var(--amber);  --lc-soft: var(--amber-soft);  --lc-border: var(--amber-border); }
+  .lc-db       { --lc: var(--rose);   --lc-soft: var(--rose-soft);   --lc-border: var(--rose-border); }
+  .lc-external { --lc: var(--cyan);   --lc-soft: var(--cyan-soft);   --lc-border: var(--cyan-border); }
+  .lc-core, .lc-fe_support { --lc: var(--text-3); --lc-soft: var(--surface-inset); --lc-border: var(--border-strong); }
 
   .step-list { position: relative; display: flex; flex-direction: column; gap: 10px; }
   .step-card {
-    display: grid; grid-template-columns: 32px 1fr auto; gap: 14px; align-items: start;
+    position: relative;
+    display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, auto); gap: 14px; align-items: start;
     padding: 14px 16px; border-radius: var(--radius-md); border: 1px solid var(--border);
-    background: var(--surface); transition: border-color .16s var(--ease), background .16s var(--ease), box-shadow .16s var(--ease);
+    border-left: 3px solid var(--lc, var(--accent));
+    background: var(--surface); cursor: pointer;
+    transition: border-color .16s var(--ease), background .16s var(--ease), box-shadow .16s var(--ease);
   }
-  .step-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+  .step-card:hover { border-color: var(--border-strong); border-left-color: var(--lc, var(--accent)); background: var(--surface-hover); }
   .step-card.highlight {
-    border-color: var(--accent); background: var(--accent-soft);
+    border-color: var(--lc, var(--accent)); background: var(--lc-soft, var(--accent-soft));
     box-shadow: 0 0 0 3px var(--ring);
   }
   .step-num {
-    width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff;
+    width: 28px; height: 28px; border-radius: 50%; background: var(--lc, var(--accent)); color: #fff;
     display: flex; align-items: center; justify-content: center; font-weight: 700;
     font-size: 12.5px; font-variant-numeric: tabular-nums; margin-top: 1px;
   }
+  [data-theme="dark"] .flow-step-idx,
+  [data-theme="dark"] .step-num { color: #090d16; }
   .step-title {
-    font-weight: 600; font-size: 14px; color: var(--text); margin-bottom: 4px;
+    font-weight: 600; font-size: 14px; color: var(--text); margin-bottom: 5px;
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   }
-  .step-desc { color: var(--text-2); font-size: 13.2px; line-height: 1.65; max-width: 72ch; }
+  .step-desc { color: var(--text-2); font-size: 13.3px; line-height: 1.68; max-width: 72ch; }
+  .step-code-col { max-width: 360px; min-width: 0; justify-self: end; }
 
   /* IDE Jump Chip */
   .code-chip {
@@ -482,6 +601,7 @@
     white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
     transition: border-color .14s, background .14s;
   }
+  .code-chip span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .code-chip:hover { border-color: var(--accent); background: var(--accent-soft); text-decoration: none; }
 
   /* Diagrams */
@@ -492,10 +612,11 @@
     cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
     transition: all .14s var(--ease);
   }
-  .mini-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .mini-btn:hover, .mini-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
   .diagram-stage {
-    overflow-x: auto; padding: 16px 14px; background: var(--surface-inset);
+    overflow-x: auto; padding: 18px 16px; background: var(--surface-inset);
     border: 1px solid var(--border); border-radius: var(--radius-md);
+    scrollbar-gutter: stable;
   }
   .diagram-stage svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
   .diagram-stage.zoom-full svg { max-width: none; height: auto; }
@@ -731,6 +852,17 @@
   /* Responsive Breakpoints */
   @media (max-width: 1180px) {
     .metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-4 .flow-cell:nth-child(4n) .flow-arrow {
+      right: 8px; top: auto; bottom: -16px; transform: none;
+    }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-4 .flow-cell:nth-child(2n) .flow-arrow {
+      right: 8px; top: auto; bottom: -16px; transform: none;
+      width: 18px; height: 18px; border-radius: 99px;
+      background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-xs);
+    }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-4 .flow-cell:nth-child(2n) .flow-arrow .arr-right { display: none; }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-4 .flow-cell:nth-child(2n) .flow-arrow .arr-down { display: inline-block; }
   }
   @media (max-width: 960px) {
     .menu-toggle { display: inline-flex; }
@@ -745,8 +877,22 @@
     .sidebar.open { transform: translateX(0); }
     .main { padding: 18px 18px 56px; }
     .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .step-card { grid-template-columns: 28px 1fr; }
-    .step-card > :last-child { grid-column: 2; }
+    .step-card { grid-template-columns: 28px minmax(0, 1fr); }
+    .step-card > :last-child { grid-column: 2; justify-self: start; max-width: 100%; }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-3 .flow-cell:nth-child(3n) .flow-arrow {
+      right: -22px; top: 50%; bottom: auto; transform: translateY(-50%);
+      width: 18px; height: 18px; border: none; background: transparent; box-shadow: none;
+    }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-3 .flow-cell:nth-child(3n) .flow-arrow .arr-right { display: inline-block; }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-3 .flow-cell:nth-child(3n) .flow-arrow .arr-down { display: none; }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-3 .flow-cell:nth-child(2n) .flow-arrow {
+      right: 8px; top: auto; bottom: -16px; transform: none;
+      width: 18px; height: 18px; border-radius: 99px;
+      background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-xs);
+    }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-3 .flow-cell:nth-child(2n) .flow-arrow .arr-right { display: none; }
+    .flow-canvas:not(.is-rail) .flow-grid.cols-3 .flow-cell:nth-child(2n) .flow-arrow .arr-down { display: inline-block; }
   }
   @media (max-width: 600px) {
     .topbar { padding: 0 10px; gap: 7px; }
@@ -769,6 +915,14 @@
     .metric-val { font-size: 18px; }
     .grid-2 { grid-template-columns: 1fr; }
     .inline-filter { min-width: 0; width: 100%; }
+    .flow-canvas:not(.is-rail) .flow-grid { grid-template-columns: 1fr !important; gap: 22px 0; }
+    .flow-canvas:not(.is-rail) .flow-cell .flow-arrow {
+      left: 50% !important; right: auto !important; top: auto !important; bottom: -20px !important;
+      transform: translateX(-50%) !important; width: 18px; height: 18px;
+      background: transparent !important; border: none !important; box-shadow: none !important;
+    }
+    .flow-canvas:not(.is-rail) .flow-cell .flow-arrow .arr-right { display: none !important; }
+    .flow-canvas:not(.is-rail) .flow-cell .flow-arrow .arr-down { display: inline-block !important; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
@@ -845,11 +999,12 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     search: "",
     hideNoise: true,
     drawerOpen: false,
+    flowLayout: localStorage.getItem("codemap_flow_layout") || "grid", // "grid" | "rail"
     ide: localStorage.getItem("codemap_ide") || "cursor",
     theme: location.hash.includes("theme=dark") ? "dark" : (localStorage.getItem("codemap_theme") || "light"),
   };
 
-  /* Crisp unified SVG icon set based on Lucide (https://lucide.dev, ISC License; 1.75px stroke, zero emojis) */
+  /* Crisp unified Lucide SVG icon set (1.75px stroke, zero emojis) */
   const ICONS = {
     compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
     link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
@@ -1260,50 +1415,41 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     return lines;
   }
 
-  function renderSwimlaneSVG(steps) {
+  function renderSwimlane(steps) {
     if (!steps || !steps.length) return "";
-    const pals = roleColors();
-    const isDark = state.theme === "dark";
-    const subCol = isDark ? "#94a3b8" : "#64748b";
-    const padX = 20, gapX = 26, boxW = 208, boxH = 90, topY = 26;
-    const width = Math.max(680, padX * 2 + steps.length * boxW + (steps.length - 1) * gapX);
-    const height = 138;
-    const uid = "sw" + Math.random().toString(36).slice(2, 7);
+    const n = steps.length;
+    const cols = n <= 2 ? n : (n === 3 || n === 5 || n === 6 ? 3 : 4);
+    const isRail = state.flowLayout === "rail";
+    const arrowRightSvg = '<svg class="ico ico-sm arr-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+    const arrowDownSvg = '<svg class="ico ico-xs arr-down" viewBox="0 0 24 24"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>';
 
-    let svg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" font-family="'IBM Plex Sans',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif" style="display:block;max-width:100%;height:auto">`;
-    svg += `<defs><marker id="${uid}-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${isDark ? "#64748b" : "#94a3b8"}"/></marker></defs>`;
+    const cellsHtml = steps.map((st, idx) => {
+      const role = ROLE_LABELS[st.layer] ? st.layer : "service";
+      const roleText = ROLE_LABELS[role] || st.layer || "逻辑";
+      const rawTitle = st.title || st.symbol || `步骤 ${idx + 1}`;
+      const sym = (st.symbol || (st.file ? st.file.split("/").pop() : "") || "查看详情").trim();
+      const lineStr = st.line ? `:${st.line}` : "";
+      const fullHint = st.file ? `${st.file}${lineStr}` : sym;
+      const hasNext = idx < n - 1;
 
-    steps.forEach((st, idx) => {
-      const x = padX + idx * (boxW + gapX);
-      const role = st.layer || "service";
-      const pal = pals[role] || pals.service;
-      const roleText = ROLE_LABELS[role] || role;
-      const badgeText = `Step ${idx + 1} · ${roleText}`;
-      const badgeW = Math.min(boxW - 20, Math.max(88, Math.ceil(visualWidth(badgeText, 10.5) + 18)));
-      const rawTitle = st.title || st.symbol || "";
-      const title = visualWidth(rawTitle, 12.8) > boxW - 24
-        ? wrapByWidth(rawTitle, boxW - 34, 12.8)[0] + "…"
-        : rawTitle;
-      const rawSub = (st.symbol || st.file || "").split("/").pop();
-      const sub = rawSub.length > 22 ? rawSub.slice(0, 21) + "…" : rawSub;
+      return `
+        <div class="flow-cell">
+          <button type="button" class="flow-node lc-${esc(role)}" data-step="${idx}" title="${esc(fullHint)}" aria-label="步骤 ${idx + 1}（${esc(roleText)}）：${esc(rawTitle)}">
+            <div class="flow-node-head">
+              <span class="flow-step-idx">${String(idx + 1).padStart(2, "0")}</span>
+              <span class="flow-layer-pill">${esc(roleText)}</span>
+            </div>
+            <div class="flow-node-title">${esc(rawTitle)}</div>
+            <div class="flow-node-foot">
+              <span class="flow-node-sym">${esc(sym)}</span>
+              ${lineStr ? `<span class="flow-node-line">${esc(lineStr)}</span>` : ""}
+            </div>
+          </button>
+          ${hasNext ? `<span class="flow-arrow" aria-hidden="true">${arrowRightSvg}${arrowDownSvg}</span>` : ""}
+        </div>`;
+    }).join("");
 
-      if (idx > 0) {
-        const px = padX + (idx - 1) * (boxW + gapX) + boxW;
-        svg += `<line x1="${px + 2}" y1="${topY + boxH / 2}" x2="${x - 4}" y2="${topY + boxH / 2}" stroke="${isDark ? "#475569" : "#94a3b8"}" stroke-width="1.8" marker-end="url(#${uid}-arr)"/>`;
-      }
-
-      svg += `
-        <g class="flow-node" data-step="${idx}" role="button" tabindex="0" aria-label="步骤 ${idx + 1}：${esc(rawTitle)}">
-          <rect x="${x}" y="${topY}" width="${boxW}" height="${boxH}" rx="11" fill="${pal.bg}" stroke="${pal.stroke}" stroke-width="1.5"/>
-          <rect x="${x + 10}" y="${topY - 10}" width="${badgeW}" height="20" rx="10" fill="${pal.stroke}"/>
-          <text x="${x + 10 + badgeW / 2}" y="${topY + 4}" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700">${esc(badgeText)}</text>
-          <text x="${x + 12}" y="${topY + 38}" fill="${pal.text}" font-size="12.8" font-weight="700">${esc(title)}</text>
-          <text x="${x + 12}" y="${topY + 60}" fill="${subCol}" font-size="11" font-family="monospace">${esc(sub)}</text>
-          <text x="${x + 12}" y="${topY + 77}" fill="${subCol}" font-size="10">${st.line ? "源码行 :" + st.line : "点击定位下方详解"}</text>
-        </g>`;
-    });
-    svg += `</svg>`;
-    return `<div class="flow-canvas">${svg}</div>`;
+    return `<div class="flow-canvas ${isRail ? "is-rail" : ""}"><div class="flow-grid cols-${cols}" style="--flow-cols:${cols}">${cellsHtml}</div></div>`;
   }
 
   function guessParticipantPalette(id, label) {
@@ -1513,24 +1659,24 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
         const marker = ev.dashed ? `url(#${uid}-dash)` : `url(#${uid}-solid)`;
         if (ev.selfCall) {
           const x = colX[ev.i1], ly = ev.y - 10;
-          svg += `<path d="M ${x} ${ly} L ${x + 36} ${ly} Q ${x + 44} ${ly} ${x + 44} ${ly + 8} L ${x + 44} ${ly + 20} Q ${x + 44} ${ly + 28} ${x + 36} ${ly + 28} L ${x + 4} ${ly + 28}" fill="none" stroke="${stroke}" stroke-width="1.7" ${dashAttr} marker-end="${marker}"/>`;
-          svg += `<circle cx="${x}" cy="${ly}" r="8.5" fill="${stroke}"/>`;
-          svg += `<text x="${x}" y="${ly + 3.5}" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">${ev.stepNo}</text>`;
+          svg += `<path d="M ${x} ${ly} L ${x + 36} ${ly} Q ${x + 44} ${ly} ${x + 44} ${ly + 8} L ${x + 44} ${ly + 20} Q ${x + 44} ${ly + 28} ${x + 36} ${ly + 28} L ${x + 4} ${ly + 28}" fill="none" stroke="${stroke}" stroke-width="1.8" ${dashAttr} marker-end="${marker}"/>`;
+          svg += `<circle cx="${x}" cy="${ly}" r="9.5" fill="${stroke}"/>`;
+          svg += `<text x="${x}" y="${ly + 3.5}" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">${ev.stepNo}</text>`;
           ev.lines.forEach((ln, li) => {
-            svg += `<text x="${x + 52}" y="${ly + 11 + li * 15}" fill="${textMain}" font-size="12">${esc(ln)}</text>`;
+            svg += `<text x="${x + 54}" y="${ly + 11 + li * 16}" fill="${textMain}" font-size="12.5">${esc(ln)}</text>`;
           });
         } else {
           const x1 = colX[ev.i1], x2 = colX[ev.i2];
           const dir = x2 > x1 ? 1 : -1;
           const midX = (x1 + x2) / 2;
-          svg += `<line x1="${x1 + dir * 10}" y1="${ev.y}" x2="${x2 - dir * 4}" y2="${ev.y}" stroke="${stroke}" stroke-width="1.7" ${dashAttr} marker-end="${marker}"/>`;
-          svg += `<circle cx="${x1}" cy="${ev.y}" r="8.5" fill="${stroke}"/>`;
-          svg += `<text x="${x1}" y="${ev.y + 3.5}" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">${ev.stepNo}</text>`;
-          const baseTextY = ev.y - 8 - (ev.lines.length - 1) * 15;
+          svg += `<line x1="${x1 + dir * 11}" y1="${ev.y}" x2="${x2 - dir * 4}" y2="${ev.y}" stroke="${stroke}" stroke-width="1.8" ${dashAttr} marker-end="${marker}"/>`;
+          svg += `<circle cx="${x1}" cy="${ev.y}" r="9.5" fill="${stroke}"/>`;
+          svg += `<text x="${x1}" y="${ev.y + 3.5}" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">${ev.stepNo}</text>`;
+          const baseTextY = ev.y - 9 - (ev.lines.length - 1) * 16;
           ev.lines.forEach((ln, li) => {
-            const tw = visualWidth(ln, 12) + 10;
-            svg += `<rect x="${midX - tw / 2}" y="${baseTextY + li * 15 - 12}" width="${tw}" height="15" rx="3" fill="${surfaceBg}" fill-opacity="0.9"/>`;
-            svg += `<text x="${midX}" y="${baseTextY + li * 15}" text-anchor="middle" fill="${textMain}" font-size="12" font-weight="${ev.dashed ? "400" : "500"}">${esc(ln)}</text>`;
+            const tw = visualWidth(ln, 12.5) + 12;
+            svg += `<rect x="${midX - tw / 2}" y="${baseTextY + li * 16 - 13}" width="${tw}" height="17" rx="4" fill="${surfaceBg}" fill-opacity="0.94"/>`;
+            svg += `<text x="${midX}" y="${baseTextY + li * 16}" text-anchor="middle" fill="${textMain}" font-size="12.5" font-weight="${ev.dashed ? "400" : "500"}">${esc(ln)}</text>`;
           });
         }
       }
@@ -1857,26 +2003,38 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
 
     let bodyHtml = "";
     if (state.tab === "flow") {
-      const stepsHtml = steps.length ? steps.map((st, idx) => `
-        <div class="step-card" id="step-card-${idx}">
+      const stepsHtml = steps.length ? steps.map((st, idx) => {
+        const role = ROLE_LABELS[st.layer] ? st.layer : "service";
+        return `
+        <div class="step-card lc-${esc(role)}" id="step-card-${idx}" data-step-card="${idx}">
           <div class="step-num">${idx + 1}</div>
           <div>
             <div class="step-title">
-              <span class="role-badge r-${esc(st.layer || "service")}">${esc(ROLE_LABELS[st.layer] || st.layer || "逻辑")}</span>
+              <span class="role-badge r-${esc(role)}">${esc(ROLE_LABELS[role] || st.layer || "逻辑")}</span>
               <span>${esc(st.title || st.symbol)}</span>
             </div>
             <div class="step-desc">${esc(st.plain_desc || "")}</div>
           </div>
-          <div>${codeChip(st.file, st.line, st.symbol, st.repo)}</div>
-        </div>`).join("") : `<div class="empty-state"><p>暂未生成逐步大白话拆解，可切换到「真实调用树」直接浏览函数调用栈。</p></div>`;
+          <div class="step-code-col">${codeChip(st.file, st.line, st.symbol, st.repo)}</div>
+        </div>`;
+      }).join("") : `<div class="empty-state"><p>暂未生成逐步大白话拆解，可切换到「真实调用树」直接浏览函数调用栈。</p></div>`;
+
+      const layoutSwitchHtml = steps.length > 3 ? `
+        <div class="seg-switch" role="group" aria-label="流程视图排版">
+          <button type="button" class="seg-btn ${state.flowLayout !== "rail" ? "active" : ""}" data-flow-layout="grid" title="自动折行平铺，一眼看清全部步骤">${icon("grid", "ico-xs")}<span>折行全景</span></button>
+          <button type="button" class="seg-btn ${state.flowLayout === "rail" ? "active" : ""}" data-flow-layout="rail" title="1:1 单行横向泳道，支持左右滚动">${icon("arrowRight", "ico-xs")}<span>横向泳道</span></button>
+        </div>` : "";
 
       const layerHtml = `
         <section class="card">
           <div class="card-head">
             <h2>${icon("workflow")}端到端业务主流程（点击泳道节点定位对应代码）</h2>
-            <span class="tag tag-gray">${steps.length} 个关键步骤</span>
+            <div class="flow-toolbar">
+              ${layoutSwitchHtml}
+              <span class="tag tag-gray">${steps.length} 个关键步骤</span>
+            </div>
           </div>
-          ${renderSwimlaneSVG(steps)}
+          ${renderSwimlane(steps)}
           <div class="step-list">${stepsHtml}</div>
         </section>
         ${nar.sequence_mermaid ? diagramCard("gitBranch", "端到端交互时序图", renderSequenceSVG(nar.sequence_mermaid), nar.sequence_mermaid, `${f.key}-sequence`) : ""}
@@ -2271,18 +2429,31 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
         head.parentElement.classList.toggle("open");
       });
     });
-    main.querySelectorAll(".flow-node").forEach(gn => {
-      const activate = () => {
-        const idx = gn.dataset.step;
-        main.querySelectorAll(".step-card").forEach(c => c.classList.remove("highlight"));
+    main.querySelectorAll("[data-flow-layout]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.flowLayout;
+        if (next === state.flowLayout) return;
+        state.flowLayout = next;
+        localStorage.setItem("codemap_flow_layout", next);
+        renderAll();
+      });
+    });
+    const highlightStep = (idx, scrollToCard) => {
+      main.querySelectorAll(".flow-node").forEach(n => n.classList.toggle("active", n.dataset.step === String(idx)));
+      main.querySelectorAll(".step-card").forEach(c => c.classList.toggle("highlight", c.id === `step-card-${idx}`));
+      if (scrollToCard) {
         const target = document.getElementById(`step-card-${idx}`);
-        if (target) {
-          target.classList.add("highlight");
-          target.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-      };
-      gn.addEventListener("click", activate);
-      gn.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(); } });
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    };
+    main.querySelectorAll(".flow-node").forEach(gn => {
+      gn.addEventListener("click", () => highlightStep(gn.dataset.step, true));
+    });
+    main.querySelectorAll(".step-card[data-step-card]").forEach(card => {
+      card.addEventListener("click", e => {
+        if (e.target.closest(".code-chip")) return;
+        highlightStep(card.dataset.stepCard, false);
+      });
     });
     main.querySelectorAll(".code-chip").forEach(a => {
       a.addEventListener("click", e => {
@@ -2297,11 +2468,26 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     if (nt) nt.addEventListener("change", () => { state.hideNoise = nt.checked; renderAll(); });
 
     main.querySelectorAll("[data-toggle-zoom]").forEach(btn => {
+      const cid = btn.dataset.toggleZoom;
+      const stg = document.getElementById(cid + "-stage");
+      const updateBtn = full => {
+        btn.classList.toggle("active", full);
+        btn.innerHTML = `${icon("zoomIn", "ico-xs")}<span>${full ? "适应宽度" : "1:1 原始尺寸"}</span>`;
+      };
+      if (stg) {
+        const svg = stg.querySelector("svg");
+        const natW = svg ? parseFloat(svg.getAttribute("width") || "0") : 0;
+        if (natW && stg.clientWidth && natW > stg.clientWidth * 1.18) {
+          stg.classList.add("zoom-full");
+          updateBtn(true);
+        } else {
+          updateBtn(false);
+        }
+      }
       btn.addEventListener("click", () => {
-        const stg = document.getElementById(btn.dataset.toggleZoom + "-stage");
         if (!stg) return;
         const full = stg.classList.toggle("zoom-full");
-        btn.innerHTML = `${icon("zoomIn", "ico-xs")}<span>${full ? "适应宽度" : "1:1 放大"}</span>`;
+        updateBtn(full);
       });
     });
     main.querySelectorAll("[data-toggle-src]").forEach(btn => {
