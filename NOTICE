@@ -23,3 +23,20 @@ uv / uvx (Astral) is an optional runtime tool used to launch the pinned
 graphifyy package. It is not bundled in this repository.
   License: MIT License and Apache License 2.0 (dual-licensed)
   Source: https://github.com/astral-sh/uv
+
+xfg-coding-map-skills (three-pane code map engine)
+  Copyright (c) xiaofuge
+  License: MIT, as declared in upstream SKILL.md version 1.1.0.
+  Upstream does not ship a separate LICENSE file. The MIT text we record is
+  vendor/xfg-coding-map/LICENSE-MIT.txt.
+  Source: https://github.com/fuzhengwei/xfg-coding-map-skills
+  Commit: 8be566f67495e5ca190b03edfea61d4c477ca6ae
+  Bundled under vendor/xfg-coding-map/: the HTML engine
+  (assets/code-map-template.html, including its sample MAP-DATA region),
+  the JSON contract sample assets/example-map.json, references/data-spec.md,
+  references/scenarios.md, and scripts build-map.mjs, validate-map.js,
+  render-map.mjs, extract-diff.sh.
+  assets/vendor/mermaid.min.js is the offline mermaid build shipped by that
+  project. Mermaid itself is MIT: https://github.com/mermaid-js/mermaid
+  Upstream case/ maps are not included.
+  This repository stays Apache-2.0. The map generator is scripts/xfg_map.py.

@@ -33,6 +33,7 @@ description: >-
 | **② 单模块/单接口深潜（trace）** | 「理清请假审批模块的业务逻辑和代码流程」「追踪 `POST /api/v1/leaves` 链路」 | 走「单点深潜流程」 |
 | **③ 变更影响面反查（impact）** | 「改 `leave_service.py::approve_leave` 会影响哪些接口和页面？」 | 走「影响面反查流程」 |
 | **④ 代码更新后增量同步（sync）** | 「更新代码图谱」「同步一下 codemap」 | 跑 `analyze` 查看 `stale_features`，**只重读并更新变动的模块 JSON**，再 `render` |
+| **⑤ 三栏代码地图（附加）** | 「出一张三栏全景图」「跟着流程走讲这个模块」「这次迭代改了什么」 | 在 `analyze` / `render` 之后跑 `map`，或 `render --map`。不替换 `codemap.html` |
 
 ---
 
@@ -135,4 +136,46 @@ python "<skill-dir>/scripts/codemap.py" render "<仓库路径>"
 1. 运行 `python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"`（依托 `graphify` 增量缓存，通常只需数秒）；
 2. 查看输出的 `stale_features` 与 `missing_narratives`；
 3. **只重读并更新变动的模块 JSON**（未改动模块的 `narrative/*.json` 原样保留，省时省 Token）；
-4. 运行 `render` 同步刷新 `MODULES.md`、`flows/*.md` 和 `codemap.html`。
+4. 运行 `render` 同步刷新 `MODULES.md`、`flows/*.md` 和 `codemap.html`。需要三栏图时加 `--map`，或再跑一次 `map`。
+
+---
+
+## 流程五：三栏代码地图（附加交付，不替换现有看板）
+
+这是在 `codemap.html` 之外多交的一张图，引擎来自 [xfg-coding-map-skills](https://github.com/fuzhengwei/xfg-coding-map-skills)（MIT，作者 xiaofuge，见 `NOTICE`）。生成只替换模板的 MAP-DATA 区，不改引擎。
+
+默认从已经分析好的调用链和中文精讲自动填 JSON，再交给 `build-map.mjs`。手写 JSON 只是逃生口，不是唯一路径。
+
+```bash
+# 演示仓库：虚构请假审批。先 analyze，把范例精讲放进 .codemap/narrative/，再编译看板并出三栏图
+python "<skill-dir>/scripts/codemap.py" analyze "<skill-dir>/examples/toy-fullstack"
+cp "<skill-dir>/examples/toy-fullstack/sample-narratives/"*.json "<skill-dir>/examples/toy-fullstack/.codemap/narrative/"
+python "<skill-dir>/scripts/codemap.py" render "<skill-dir>/examples/toy-fullstack" --map
+```
+
+`render --map` 默认场景是 **S5 架构导览**。其它场景：
+
+```bash
+python "<skill-dir>/scripts/codemap.py" map "<仓库路径>" --scenario s1 --feature leave
+python "<skill-dir>/scripts/codemap.py" map "<仓库路径>" --scenario s3 --feature leave
+python "<skill-dir>/scripts/codemap.py" map "<仓库路径>" --scenario s2 --baseline <git-ref>
+python "<skill-dir>/scripts/codemap.py" map "<仓库路径>" --scenario s4 --baseline origin/main
+python "<skill-dir>/scripts/codemap.py" map "<仓库路径>" --data "<手写 map.json>" --force
+```
+
+| 场景 | 自动数据从哪来 | 图上怎么说 |
+|---|---|---|
+| S1 教学章节 | 一个功能的调用链 + narrative | 顺着主链路讲这一章 |
+| S2 迭代对比 | `git diff <baseline>..HEAD`（与上游 `extract-diff.sh` 同一套两段 diff）+ 变更文件的直接调用邻居 | 绿色是本次变更，灰色是没改但被调用到的邻居 |
+| S3 需求蓝图 | 同一条已分析调用链，按依赖排成开发顺序 | 副标题写明「目标态草稿，不是独立需求文档，也不是已验证的新实现」 |
+| S4 PR 讲解 | 与 S2 相同的 diff，默认基线 `origin/main` 或 `main` | 末站是评审清单，不自动给合并结论 |
+| S5 架构导览 | 全栈调用链（页面来自 graph.json 里调用 API 模块的那一跳） | 一次请求从页面走到表和外部通知 |
+
+产物在 `<仓库>/.codemap/xfg/<slug>/`：中间 JSON、`<slug>.html`、同级 `vendor/mermaid.min.js`。`.codemap/` 仍走 `.git/info/exclude`。打开 HTML 时不要把 `vendor/` 拆走。需要 Node 才能把 JSON 填进模板。校验：
+
+```bash
+node "<skill-dir>/vendor/xfg-coding-map/scripts/validate-map.js" "<slug>.html"
+node "<skill-dir>/vendor/xfg-coding-map/scripts/render-map.mjs" --html "<slug>.html"
+```
+
+静态校验必须 0 错误。有 Node 22+ 和 Chrome 时再跑渲染验收；没跑过就不能说 PNG/SVG 已经生成。字段契约以 `vendor/xfg-coding-map/references/data-spec.md` 为准。已知边界见 [reference.md](reference.md#三栏代码地图)。

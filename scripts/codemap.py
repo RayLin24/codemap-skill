@@ -8,6 +8,7 @@ Subcommands:
   trace   <query>  Print Entry-to-Sink call trees & DB sinks matching a feature/URL/symbol.
   impact  <symbol> Reverse blast-radius lookup up to APIs & frontend pages.
   status  [repo]   Check graph freshness, narrative progress, and changed/stale features.
+  map     [repo]   Build an xfg three-pane HTML map from codemap.json + narrative.
 """
 
 from __future__ import annotations
@@ -163,6 +164,56 @@ def cmd_render(args: argparse.Namespace) -> None:
     print(f"  {out_dir / 'MODULES.md'}")
     print(f"  {out_dir / 'codemap.html'}")
     print(f"  {out_dir / 'flows'} ({len(view['features'])} files)")
+    if args.map:
+        cmd_map_from(repo, out_dir, scenario=args.scenario, feature=args.feature, baseline=args.baseline, current=args.current, force=True)
+
+
+def cmd_map_from(
+    repo: Path,
+    out_dir: Path,
+    *,
+    scenario: str,
+    feature: str | None,
+    baseline: str | None,
+    current: str,
+    force: bool,
+    data_file: str | None = None,
+    slug: str | None = None,
+) -> None:
+    from xfg_map import generate
+
+    result = generate(
+        repo,
+        out_dir,
+        scenario=scenario,
+        feature=feature,
+        baseline=baseline,
+        current=current,
+        data_file=Path(data_file).resolve() if data_file else None,
+        force=force,
+        slug=slug,
+    )
+    print(f"XFG_MAP scenario={result['scenario']} slug={result['slug']}")
+    print(f"  json: {result['json']}")
+    if result.get("html"):
+        print(f"  html: {result['html']}")
+    print(f"  dir:  {result['dir']}")
+
+
+def cmd_map(args: argparse.Namespace) -> None:
+    repo = Path(args.repo).resolve()
+    out_dir = resolve_out_dir(repo, args.out, args.outside)
+    cmd_map_from(
+        repo,
+        out_dir,
+        scenario=args.scenario,
+        feature=args.feature,
+        baseline=args.baseline,
+        current=args.current,
+        force=args.force,
+        data_file=args.data,
+        slug=args.slug,
+    )
 
 
 def cmd_trace(args: argparse.Namespace) -> None:
@@ -306,7 +357,25 @@ def main() -> None:
     p_rd.add_argument("repo", nargs="?", default=".")
     p_rd.add_argument("--out")
     p_rd.add_argument("--outside", action="store_true")
+    p_rd.add_argument("--map", action="store_true", help="Also build the xfg three-pane map (requires Node)")
+    p_rd.add_argument("--scenario", default="s5", choices=["s1", "s2", "s3", "s4", "s5"])
+    p_rd.add_argument("--feature", help="Feature key to focus (default: largest narrated feature)")
+    p_rd.add_argument("--baseline", help="Git baseline for s2/s4")
+    p_rd.add_argument("--current", default="HEAD")
     p_rd.set_defaults(func=cmd_render)
+
+    p_map = sub.add_parser("map", help="Build an xfg three-pane HTML map from analyze/render artifacts")
+    p_map.add_argument("repo", nargs="?", default=".")
+    p_map.add_argument("--out")
+    p_map.add_argument("--outside", action="store_true")
+    p_map.add_argument("--scenario", default="s5", choices=["s1", "s2", "s3", "s4", "s5"])
+    p_map.add_argument("--feature", help="Feature key or name fragment")
+    p_map.add_argument("--baseline", help="Git baseline ref for s2/s4 (s2 required; s4 defaults to origin/main or main)")
+    p_map.add_argument("--current", default="HEAD", help="Git ref to compare against --baseline")
+    p_map.add_argument("--data", help="Hand-authored map JSON (skips auto generation)")
+    p_map.add_argument("--slug")
+    p_map.add_argument("--force", action="store_true", help="Overwrite an existing HTML map")
+    p_map.set_defaults(func=cmd_map)
 
     p_tr = sub.add_parser("trace", help="Show Entry-to-Sink call trees for a feature/endpoint/symbol")
     p_tr.add_argument("query")
