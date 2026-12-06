@@ -19,8 +19,10 @@
     "scripts/callgraph.py",
     "scripts/extractors.py",
     "scripts/render.py",
+    "scripts/xfg_map.py",
     "scripts/open_jetbrains.py",
-    "templates/viewer_template.html"
+    "templates/viewer_template.html",
+    "vendor/xfg-coding-map/"
   ],
   "runtime_dependencies": {
     "python": ">=3.10 (stdlib only in bundled scripts)",
@@ -39,6 +41,10 @@
       {
         "name": "git",
         "purpose": "Adds .codemap/ to .git/info/exclude and detects changed files for incremental stale_features"
+      },
+      {
+        "name": "node",
+        "purpose": "Builds the optional xfg three-pane map via vendor/xfg-coding-map/scripts/build-map.mjs. Render acceptance wants Node 22+ and Chrome."
       }
     ]
   },

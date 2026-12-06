@@ -184,3 +184,30 @@ python "<skill-dir>/scripts/codemap.py" status "<仓库路径>"
 | 前后端没有自动配对 | 显式传入 `--frontend "<前端路径>" --backend "<后端路径>"` |
 | 修改了规则或代码删减后想完全重建 | 加 `--force` 全量重建 AST 缓存 |
 | 浏览器点代码链接没唤起编辑器 | 切换网页看板右上角的编辑器下拉菜单（`PyCharm + WebStorm` / `PyCharm` / `WebStorm` / `IntelliJ IDEA` / `Cursor` / `VS Code` / `Antigravity`）；若为 Windows 独立安装的 JetBrains IDE 首次使用，执行一次 `python "<skill-dir>/scripts/codemap.py" register-ide` 注册用户级协议（可用 `--uninstall` 卸载） |
+| `node` 缺失，三栏图建不出来 | 安装 Node.js 后再跑 `map`。只跑 `analyze` / `render` 不需要 Node |
+| 三栏图打开是空白 | HTML 必须和同级 `vendor/mermaid.min.js` 一起拷贝。引擎不走 CDN |
+| S2 报没有 diff | `--baseline` 和当前 ref 之间要有提交。基线写进副标题的 git 信息来自最近一次 `analyze` |
+
+## 三栏代码地图
+
+附加命令，不改 `templates/viewer_template.html`，也不改 `codemap.html` 的搜索和点击跳转。
+
+```bash
+python "<skill-dir>/scripts/codemap.py" map "<仓库路径>" [--scenario s1|s2|s3|s4|s5] [--feature <键>] [--baseline <git-ref>] [--current HEAD] [--data <map.json>] [--slug <slug>] [--force]
+python "<skill-dir>/scripts/codemap.py" render "<仓库路径>" --map
+```
+
+`render --map` 会覆盖默认的 S5 图（和 `render` 覆盖 `codemap.html` 一样）。单独的 `map` 在 HTML 已存在时要加 `--force`。
+
+输出：`<仓库>/.codemap/xfg/<slug>/<slug>.json` 与 `<slug>.html`，以及同级 `vendor/mermaid.min.js`。
+
+引擎、五色、树 / 说明卡 / 导览字段以 `vendor/xfg-coding-map/references/data-spec.md` 和 `references/scenarios.md` 为准。本仓库只做下面这些适配，都写在 `scripts/xfg_map.py`：
+
+1. **默认自动生成**。读 `codemap.json`、`narrative/*.json`，页面节点再从 `graph.json` 里「谁调用了前端 API 模块」补一跳（统一功能的文件列表常常只有 API 模块）。
+2. **S2/S4** 用 Python 采集和上游 `extract-diff.sh` 相同的两段 diff（`name-status`、`numstat`、提交说明、目录计数），这样 Windows 上不必装 bash。脚本原件仍在 `vendor/xfg-coding-map/scripts/extract-diff.sh`。
+3. **S3** 没有单独的需求文档输入。自动路径是把当前调用链排成建议实现顺序，并在副标题标明目标态草稿。真要画一份还没写进代码的设计，用 `--data` 交手工 JSON。
+4. **S4** 不自动写「建议合并」。末站是评审清单。
+5. 时序图里外部参与者不会变蓝：引擎只把带 🆕 的参与者涂绿，其余涂灰。蓝色 `extc` 画在全景图和流程图上。
+6. 说明卡徽标只能是上游允许的「新增 / 调整 / 测试 / 复用」。分层含义写在卡片标题里，不新造徽标值。
+
+手写 JSON 的形状见 `vendor/xfg-coding-map/assets/example-map.json`（那是上游 xfg-2-1 样例，不是本仓库的请假演示）。

@@ -30,9 +30,11 @@ codemap/
 │   ├── callgraph.py          # 幽灵边清洗、模块切分、调用树提取与全栈关联
 │   ├── extractors.py         # Python / Java / Vue / React / SQL 路由与表读写规则提取
 │   ├── render.py             # MODULES.skeleton.md / MODULES.md / flows/*.md / codemap.html 编译
+│   ├── xfg_map.py            # 从 codemap.json / narrative / git diff 生成三栏图 JSON
 │   └── open_jetbrains.py     # Windows 独立版 JetBrains IDE URI 协议注册与拉起辅助
 ├── templates/
 │   └── viewer_template.html  # 离线交互式网页看板模板（无外部 CDN）
+├── vendor/xfg-coding-map/    # 三栏图引擎（MIT，作者 xiaofuge；见 NOTICE）
 ├── examples/
 │   └── toy-fullstack/        # 虚构玩具示例（用于演示与验证）
 └── tests/
@@ -46,6 +48,7 @@ codemap/
 ### 1. 环境依赖
 
 - **Python 3.10+**（`scripts/` 下所有脚本仅使用 Python 标准库，无需 `pip install` 第三方包）。
+- **Node.js**（仅三栏图 `map` / `render --map`）：用于运行 vendored `build-map.mjs`。渲染验收另需 Node 22+ 与本机 Chrome。
 - **`uvx`（`uv` 工具链）**：仅 `analyze` 在未传 `--skip-graphify` 时需要，用于拉起固定版本 `graphifyy[sql]==0.9.102`（Apache-2.0）进行本地 AST 提取：
   - Windows：`winget install astral-sh.uv`
   - macOS / Linux：`curl -LsSf https://astral.sh/uv/install.sh | sh`
@@ -83,6 +86,13 @@ python scripts/codemap.py impact "<符号名 或 文件::符号>" --repo /path/t
 
 # 5. 查看精讲覆盖度与变更过期状态
 python scripts/codemap.py status /path/to/your-repo
+
+# 6. 三栏代码地图（附加产物，不替换 codemap.html）
+#    默认 S5。需要 Node。HTML 与 vendor/mermaid.min.js 放在一起才能离线打开。
+python scripts/codemap.py render /path/to/your-repo --map
+python scripts/codemap.py map /path/to/your-repo --scenario s1 --feature leave
+python scripts/codemap.py map /path/to/your-repo --scenario s2 --baseline v1.2.0
+python scripts/codemap.py map /path/to/your-repo --scenario s4 --baseline origin/main
 ```
 
 ---
@@ -110,6 +120,12 @@ python tests/smoke_test.py
 ```
 
 测试会在临时目录中初始化本地 Git 仓库，依次验证 `analyze`（含 `uvx graphifyy[sql]==0.9.102` 真实 AST 扫描与全栈配对）、`.git/info/exclude` 零污染、`render` 编译、`trace`、`impact`、`status` 与 `--skip-graphify` 重聚合。
+
+三栏图另有 [`tests/xfg_map_test.py`](tests/xfg_map_test.py)（需要 Node）。它用同一套请假示例生成 S1–S5，并跑上游 `validate-map.js`。
+
+```bash
+python tests/xfg_map_test.py
+```
 
 ---
 
