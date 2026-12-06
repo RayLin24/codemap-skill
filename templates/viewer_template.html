@@ -988,6 +988,16 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
 <script>
 (function() {
   const DATA = window.__CODEMAP_DATA__;
+  // file:// and locked-down browsers throw SecurityError on localStorage.
+  // An uncaught throw here blanked the whole offline viewer.
+  function storageGet(key) {
+    try { return localStorage.getItem(key); }
+    catch (err) { return null; }
+  }
+  function storageSet(key, value) {
+    try { localStorage.setItem(key, value); }
+    catch (err) { return; }
+  }
   const state = {
     view: "overview",       // "overview" | "feature:<key>" | "tables" | "fullstack"
     tab: "flow",            // "flow" | "rules" | "chains" | "tables" | "files"
@@ -999,9 +1009,9 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     search: "",
     hideNoise: true,
     drawerOpen: false,
-    flowLayout: localStorage.getItem("codemap_flow_layout") || "grid", // "grid" | "rail"
-    ide: localStorage.getItem("codemap_ide") || "cursor",
-    theme: location.hash.includes("theme=dark") ? "dark" : (localStorage.getItem("codemap_theme") || "light"),
+    flowLayout: storageGet("codemap_flow_layout") || "grid", // "grid" | "rail"
+    ide: storageGet("codemap_ide") || "cursor",
+    theme: location.hash.includes("theme=dark") ? "dark" : (storageGet("codemap_theme") || "light"),
   };
 
   /* Crisp unified Lucide SVG icon set (1.75px stroke, zero emojis) */
@@ -1094,16 +1104,25 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     if (/^[A-Za-z]:[\\/]/.test(relFile) || relFile.startsWith("/")) return relFile.replace(/\\/g, "/");
     let root = DATA.primary_repo || "";
     if (DATA.mode === "fullstack") {
-      if (repoHint === "fe" || repoHint === "web" || relFile.startsWith("src/")) root = DATA.fe_repo || root;
+      // An explicit backend/frontend hint wins over the src/ filename heuristic.
+      // Spring `src/main/java` and Python `src/` layouts are not frontend files.
+      if (repoHint === "be" || repoHint === "backend") root = DATA.be_repo || root;
+      else if (repoHint === "fe" || repoHint === "web" || repoHint === "frontend") root = DATA.fe_repo || root;
+      else if (relFile.startsWith("src/")) root = DATA.fe_repo || root;
       else root = DATA.be_repo || root;
     }
     return root.replace(/\\/g, "/").replace(/\/$/, "") + "/" + relFile.replace(/^\/+/, "");
   }
 
+  function encodeFilePath(full) {
+    // Keep slashes and Windows drive colons; encode spaces, '#', '?', and non-ASCII.
+    return encodeURI(full).replace(/[#?]/g, function (ch) { return encodeURIComponent(ch); });
+  }
+
   function ideHref(relFile, line, repoHint) {
     const full = absPath(relFile, repoHint);
     const ln = line ? Number(line) : 1;
-    if (state.ide === "vscode") return `vscode://file/${full}:${ln}`;
+    if (state.ide === "vscode") return `vscode://file/${encodeFilePath(full)}:${ln}`;
     if (state.ide === "antigravity") return `antigravity://file/${full}:${ln}`;
     if (state.ide === "pycharm") return `pycharm://open?file=${encodeURIComponent(full)}&line=${ln}`;
     if (state.ide === "webstorm") return `webstorm://open?file=${encodeURIComponent(full)}&line=${ln}`;
@@ -1114,7 +1133,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       return `${scheme}://open?file=${encodeURIComponent(full)}&line=${ln}`;
     }
     if (state.ide === "copy") return "#copy";
-    return `cursor://file/${full}:${ln}`;
+    return `cursor://file/${encodeFilePath(full)}:${ln}`;
   }
 
   function codeChip(file, line, symbol, repoHint) {
@@ -2434,7 +2453,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
         const next = btn.dataset.flowLayout;
         if (next === state.flowLayout) return;
         state.flowLayout = next;
-        localStorage.setItem("codemap_flow_layout", next);
+        storageSet("codemap_flow_layout", next);
         renderAll();
       });
     });
@@ -2544,14 +2563,14 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
   ideSel.value = state.ide;
   ideSel.addEventListener("change", e => {
     state.ide = e.target.value;
-    localStorage.setItem("codemap_ide", state.ide);
+    storageSet("codemap_ide", state.ide);
     renderAll();
     showToast("已切换代码跳转方式：" + e.target.options[e.target.selectedIndex].text);
   });
 
   document.getElementById("themeBtn").addEventListener("click", () => {
     state.theme = state.theme === "dark" ? "light" : "dark";
-    localStorage.setItem("codemap_theme", state.theme);
+    storageSet("codemap_theme", state.theme);
     applyTheme();
     renderAll();
   });
