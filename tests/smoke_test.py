@@ -61,11 +61,12 @@ def main() -> None:
         # 4. trace & impact & status
         out_trace = run([sys.executable, str(CODEMAP_PY), "trace", "leave", "--repo", str(be_repo)])
         assert "leave_requests" in out_trace, out_trace
-        assert "POST /leaves/{leave_id}/approve" in out_trace, out_trace
+        assert "POST /api/v1/leaves/{leave_id}/approve" in out_trace, out_trace
+        assert "src/views/leaves/LeavePage.vue" in out_trace, out_trace
 
         out_impact = run([sys.executable, str(CODEMAP_PY), "impact", "LeaveService", "--repo", str(be_repo), "--depth", "4"])
         assert "Impacted Features: leave" in out_impact, out_impact
-        assert "POST /leaves/{leave_id}/approve" in out_impact, out_impact
+        assert "POST /api/v1/leaves/{leave_id}/approve" in out_impact, out_impact
 
         out_status = run([sys.executable, str(CODEMAP_PY), "status", str(be_repo)])
         assert "OVERVIEW: yes" in out_status, out_status
@@ -85,6 +86,18 @@ def main() -> None:
         cm_json = json.loads((codemap_dir / "codemap.json").read_text(encoding="utf-8"))
         assert cm_json["mode"] == "fullstack"
         assert cm_json["matched_route_count"] == 3
+        page_files = [
+            pg.get("file")
+            for feat in cm_json.get("unified_features", {}).values()
+            for pg in feat.get("fe_pages") or []
+        ]
+        assert "src/views/leaves/LeavePage.vue" in page_files, page_files
+        api_paths = [
+            api.get("full_path") or api.get("path")
+            for feat in cm_json.get("unified_features", {}).values()
+            for api in feat.get("be_apis") or []
+        ]
+        assert "/api/v1/leaves/{leave_id}/approve" in api_paths, api_paths
 
         # 6. verify --skip-graphify re-aggregation works cleanly
         out_skip = run([sys.executable, str(CODEMAP_PY), "analyze", str(be_repo), "--skip-graphify"])
