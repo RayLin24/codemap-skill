@@ -961,7 +961,9 @@ Object.entries(SRC_MAP).forEach(([name, src]) => {
 });
 
 mermaid.initialize({
-  startOnLoad: false, securityLevel: 'loose', theme: 'base',
+  /* strict: this mermaid 11 build still renders <br/> via DOMPurify, and it
+     refuses click callbacks and unsanitized javascript: URLs that 'loose' runs. */
+  startOnLoad: false, securityLevel: 'strict', theme: 'base',
   fontFamily: '"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif',
   themeVariables: {
     primaryColor: '#e6f6ec', primaryBorderColor: '#17a45f', primaryTextColor: '#1f2430',

@@ -38,5 +38,8 @@ xfg-coding-map-skills (three-pane code map engine)
   render-map.mjs, extract-diff.sh.
   assets/vendor/mermaid.min.js is the offline mermaid build shipped by that
   project. Mermaid itself is MIT: https://github.com/mermaid-js/mermaid
+  Local security patches, recorded in vendor/xfg-coding-map/ATTRIBUTION.md:
+  mermaid securityLevel strict in the HTML engine, slug path checks in
+  build-map.mjs, and a non-executing literal parser in validate-map.js.
   Upstream case/ maps are not included.
   This repository stays Apache-2.0. The map generator is scripts/xfg_map.py.

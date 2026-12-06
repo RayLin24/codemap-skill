@@ -318,13 +318,64 @@ def normalize_url_template(url: str, strip_prefixes: tuple[str, ...] = ("/api/v1
     return u
 
 
+_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run git with CJK paths left as UTF-8, not octal ``core.quotePath`` escapes."""
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "core.quotepath=false", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+
+def resolve_commit(repo: Path, ref: str) -> str:
+    """Resolve ``ref`` to a full SHA.
+
+    Unsafe or unknown refs return ``""``. Callers must not pass the original
+    string to ``git diff``: a value such as ``--output=/tmp/file`` is a git
+    option, not a revision.
+    """
+    ref = (ref or "").strip()
+    if not ref or ref.startswith("-") or any(ch in ref for ch in "\r\n\x00"):
+        return ""
+    try:
+        proc = _git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+    except OSError:
+        return ""
+    sha = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not _COMMIT_RE.fullmatch(sha):
+        return ""
+    return sha
+
+
+def _unquote_git_path(path: str) -> str:
+    path = path.strip()
+    if len(path) >= 2 and path[0] == '"' and path[-1] == '"' and path.count('"') == 2:
+        return path[1:-1]
+    return path
+
+
+def _porcelain_path(line: str) -> str:
+    """Path from one ``git status --porcelain`` line.
+
+    Renames are ``R  old -> new``. The destination is the path that exists now.
+    """
+    if len(line) < 4:
+        return ""
+    path = line[3:].strip()
+    if line[0] in {"R", "C"} and " -> " in path:
+        path = path.rsplit(" -> ", 1)[-1].strip()
+    return _unquote_git_path(path).replace("\\", "/")
+
+
 def git_info(repo: Path) -> dict[str, str]:
     def git(*args: str) -> str:
         try:
-            res = subprocess.run(
-                ["git", "-C", str(repo), *args],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
-            )
+            res = _git(repo, *args)
             return res.stdout.strip() if res.returncode == 0 else ""
         except OSError:
             return ""
@@ -339,24 +390,28 @@ def git_info(repo: Path) -> dict[str, str]:
 
 
 def git_changed_files_since(repo: Path, prev_commit: str) -> list[str]:
-    """Return list of changed files since prev_commit (plus uncommitted changes)."""
+    """Return changed files since prev_commit, plus uncommitted changes.
+
+    ``prev_commit`` is resolved to a commit SHA first. A ref that does not
+    resolve contributes no historical diff (working tree status is still
+    included) and is never forwarded to ``git diff``.
+    """
     changed: set[str] = set()
     try:
         if prev_commit:
-            r1 = subprocess.run(
-                ["git", "-C", str(repo), "diff", "--name-only", prev_commit, "HEAD"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
-            )
-            if r1.returncode == 0:
-                changed.update(ln.strip().replace("\\", "/") for ln in r1.stdout.splitlines() if ln.strip())
-        r2 = subprocess.run(
-            ["git", "-C", str(repo), "status", "--porcelain"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-        )
+            sha = resolve_commit(repo, prev_commit)
+            if sha:
+                r1 = _git(repo, "diff", "--name-only", sha, "HEAD")
+                if r1.returncode == 0:
+                    changed.update(
+                        ln.strip().replace("\\", "/") for ln in r1.stdout.splitlines() if ln.strip()
+                    )
+        r2 = _git(repo, "status", "--porcelain", "--untracked-files=all")
         if r2.returncode == 0:
             for ln in r2.stdout.splitlines():
-                if len(ln) > 3:
-                    changed.add(ln[3:].strip().replace("\\", "/"))
+                path = _porcelain_path(ln)
+                if path:
+                    changed.add(path)
     except OSError:
         pass
     return sorted(changed)

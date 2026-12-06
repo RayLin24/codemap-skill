@@ -1,12 +1,13 @@
 """Build an xfg three-pane code map from codemap analyze/render artifacts.
 
 The HTML engine, mermaid bundle, validator, and CDP render check are vendored
-unchanged from fuzhengwei/xfg-coding-map-skills (MIT, author xiaofuge). See
+from fuzhengwei/xfg-coding-map-skills (MIT, author xiaofuge). Security patches
+in the validator, slug join, and mermaid securityLevel are recorded in
 vendor/xfg-coding-map/ATTRIBUTION.md.
 
 Generation fills the JSON contract (meta, over, seq, flow, tree, docs, tour)
 and `scripts/build-map.mjs` replaces the template MAP-DATA region. This module
-is the adapter: it does not edit the engine.
+is the adapter.
 
 S2/S4 diff collection follows scripts/extract-diff.sh (name-status, numstat,
 shortstat, directory counts) in Python so the CLI works without bash.
@@ -83,6 +84,43 @@ def slugify(text: str) -> str:
     return s or "map"
 
 
+# Filesystem slug for `.codemap/xfg/<slug>/`. Dots are rejected so `..` and
+# absolute paths cannot escape that directory. Matches build-map.mjs.
+_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+
+
+def require_slug(value: str, source: str) -> str:
+    """Reject a slug that could be a path. Does not rewrite it."""
+    slug = value.strip() if isinstance(value, str) else ""
+    if not _SLUG_RE.fullmatch(slug):
+        raise SystemExit(
+            f"refusing unsafe slug from {source}: {value!r}. "
+            "Use letters, digits, hyphens, and underscores, starting with a letter or digit."
+        )
+    return slug
+
+
+def map_slug(explicit: str | None, focus_key: str, scenario: str) -> str:
+    if explicit is not None:
+        return require_slug(explicit, "--slug")
+    raw = slugify(focus_key).lstrip("_-")
+    candidate = f"{raw}-{scenario}" if raw else f"map-{scenario}"
+    if not _SLUG_RE.fullmatch(candidate):
+        candidate = f"map-{scenario}"
+    return candidate
+
+
+def allocate_map_dir(out_dir: Path, slug_value: str) -> Path:
+    """Directory under ``out_dir/xfg`` for this slug. Never a parent or sibling."""
+    slug_value = require_slug(slug_value, "slug")
+    root = (out_dir / "xfg").resolve()
+    map_dir = (root / slug_value).resolve()
+    if map_dir == root or not map_dir.is_relative_to(root):
+        raise SystemExit(f"refusing to write map outside {root}")
+    return map_dir
+
+
 def node_id(token: str, used: set[str]) -> str:
     base = re.sub(r"[^A-Za-z0-9_]", "_", token) or "N"
     if base[0].isdigit():
@@ -140,13 +178,31 @@ def is_noise_symbol(name: str) -> bool:
 
 
 def git_run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    # core.quotepath=false keeps CJK paths as UTF-8. Default git prints
+    # "\346\226\207..." which never matches feature file keys.
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-C", str(repo), "-c", "core.quotepath=false", *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
     )
+
+
+def _commit_sha(repo: Path, ref: str) -> str | None:
+    """Resolve ``ref`` to a full SHA.
+
+    An argument git would treat as an option (``--output=/tmp/file``) raises
+    instead of being forwarded. A name that is simply not a commit returns None.
+    """
+    ref = (ref or "").strip()
+    if not ref or ref.startswith("-") or any(ch in ref for ch in "\r\n\x00"):
+        raise SystemExit(f"refusing unsafe git ref: {ref!r}")
+    proc = git_run(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+    sha = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not _COMMIT_RE.fullmatch(sha):
+        return None
+    return sha
 
 
 def is_git_repo(path: Path) -> bool:
@@ -1025,8 +1081,8 @@ def build_docs_and_tree(
             {
                 "id": did,
                 "b": doc_b,
-                "t": f"{c['name']} — {ROLE_PKG.get(c['role'], '代码')}",
-                "f": c["file"],
+                "t": esc(f"{c['name']} — {ROLE_PKG.get(c['role'], '代码')}"),
+                "f": esc(c["file"]),
                 "body": "<ul>" + "".join(bits[:6]) + "</ul>",
             }
         )
@@ -1047,7 +1103,7 @@ def build_docs_and_tree(
                 methods.append(
                     {
                         "t": "method",
-                        "n": label,
+                        "n": esc(label),
                         "b": c["tree_b"],
                         "doc": c["doc"],
                         "kw": [m["token"]],
@@ -1055,7 +1111,7 @@ def build_docs_and_tree(
                 )
             node: dict[str, Any] = {
                 "t": "class",
-                "n": c["name"],
+                "n": esc(c["name"]),
                 "b": c["tree_b"],
                 "doc": c["doc"],
                 "kw": [c["token"]],
@@ -1063,9 +1119,30 @@ def build_docs_and_tree(
             if methods:
                 node["children"] = methods
             pkg_children.append(node)
-        module_children.append({"t": "pkg", "n": ROLE_PKG[role], "children": pkg_children})
-    tree.append({"t": "module", "n": project, "children": module_children})
+        module_children.append({"t": "pkg", "n": esc(ROLE_PKG[role]), "children": pkg_children})
+    tree.append({"t": "module", "n": esc(project), "children": module_children})
     return tree, docs
+
+
+def reconcile_tour(tree: list[dict[str, Any]], tour: list[dict[str, Any]]) -> None:
+    """Drop tour links whose fragment is not a substring of a rendered node name.
+
+    Node names are HTML-escaped because the template assigns them with
+    innerHTML. A fragment that only matches the raw name would fail
+    validate-map.js and would not highlight a row.
+    """
+    flat_names: list[str] = []
+
+    def walk(nodes: list[dict[str, Any]]) -> None:
+        for node in nodes:
+            flat_names.append(node.get("n") or "")
+            walk(node.get("children") or [])
+
+    walk(tree)
+    for stop in tour:
+        fragment = stop.get("tree")
+        if fragment and not any(fragment in name for name in flat_names):
+            stop["tree"] = None
 
 
 def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, Any], diff: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -1073,7 +1150,10 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
     zh = model["zh_name"]
 
     def stop(tab: str, tree: str | None, sl: str, title: str, text: str) -> dict[str, Any]:
-        return {"tab": tab, "tree": tree, "sl": sl[:6] or "一站", "title": title, "text": text}
+        # title and sl are interpolated into HTML attributes / innerHTML.
+        # text is built by the caller and may contain the tags we add on purpose.
+        short = esc(sl)[:6] or "一站"
+        return {"tab": tab, "tree": tree, "sl": short, "title": esc(title), "text": text}
 
     def find_name(role: str) -> str | None:
         for c in classes:
@@ -1084,7 +1164,7 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
     stops: list[dict[str, Any]] = []
     if scenario == "s3":
         stops.append(stop("over", None, "目标态", "第 1 站 · 目标态草稿",
-                          f"这张图按当前已经分析出来的「{zh}」调用链，反推一份建议实现顺序。它是目标态标注，不是另一份需求文档，也不是已经另行验证的新实现。"))
+                          f"这张图按当前已经分析出来的「{esc(zh)}」调用链，反推一份建议实现顺序。它是目标态标注，不是另一份需求文档，也不是已经另行验证的新实现。"))
     elif scenario == "s2":
         base = (diff or {}).get("baseline") or ""
         cur = (diff or {}).get("current") or "HEAD"
@@ -1268,7 +1348,13 @@ def collect_diff(roots: list[Path], baseline: str, current: str) -> dict[str, An
             prefix = ""
         by_top[top].append((rel_root, prefix))
     for top, members in by_top.items():
-        ns = git_run(top, "diff", "--name-status", f"{baseline}..{current}")
+        # Resolve before diff. A baseline of `--output=/tmp/x` must not reach git diff.
+        base_sha = _commit_sha(top, baseline)
+        cur_sha = _commit_sha(top, current)
+        if not base_sha or not cur_sha:
+            continue
+        spec = f"{base_sha}..{cur_sha}"
+        ns = git_run(top, "diff", "--name-status", spec)
         if ns.returncode != 0 or not ns.stdout.strip():
             continue
         used_root = str(top)
@@ -1300,7 +1386,7 @@ def collect_diff(roots: list[Path], baseline: str, current: str) -> dict[str, An
                 dirs[str(Path(path).parent)] += 1
                 if "migrat" in path.lower():
                     migrations.append(path)
-        nt = git_run(top, "diff", "--numstat", f"{baseline}..{current}")
+        nt = git_run(top, "diff", "--numstat", spec)
         for line in nt.stdout.splitlines():
             cols = line.split("\t")
             if len(cols) < 3:
@@ -1311,7 +1397,7 @@ def collect_diff(roots: list[Path], baseline: str, current: str) -> dict[str, An
                 numstat[path] = {"add": ai, "del": di}
                 add += ai
                 del_ += di
-        lg = git_run(top, "log", "--format=%s", f"{baseline}..{current}")
+        lg = git_run(top, "log", "--format=%s", spec)
         for line in lg.stdout.splitlines():
             line = line.strip()
             if line and line not in subjects:
@@ -1427,19 +1513,9 @@ def build_payload(
 
     tree, docs = build_docs_and_tree(model, styles_full, scenario, diff)
     tour = build_tour(model["classes"], scenario, model, diff)
-    # Tour tree fragments must match a node name. Method stops use method name,
-    # which is a prefix of "name：blurb" or "name()".
-    flat_names = []
-
-    def walk(nodes: list[dict[str, Any]]) -> None:
-        for n in nodes:
-            flat_names.append(n.get("n") or "")
-            walk(n.get("children") or [])
-
-    walk(tree)
-    for s in tour:
-        if s["tree"] and not any(s["tree"] in name for name in flat_names):
-            s["tree"] = None
+    # Tour tree fragments must match a rendered node name. Method stops use the
+    # method name, which is a prefix of "name：blurb" or "name()".
+    reconcile_tour(tree, tour)
 
     facts = git_facts(codemap)
     zh = model["zh_name"]
@@ -1485,7 +1561,7 @@ def build_payload(
             {"num": str(len(model["tables"])), "lbl": "数据表", "amber": True},
         ]
 
-    slug_value = slug or f"{slugify(model['focus_key'])}-{scenario}"
+    slug_value = map_slug(slug, model["focus_key"], scenario)
     meta = {
         "title": f"{h1} · codemap",
         "h1": h1,
@@ -1515,12 +1591,16 @@ def build_payload(
 
 def resolve_baseline(roots: list[Path], baseline: str | None, scenario: str) -> str:
     if baseline:
-        return baseline
+        # Keep the caller's name for the map subtitle. collect_diff resolves
+        # it to a SHA in each repo before any diff command.
+        if not any(_commit_sha(root, baseline) for root in roots):
+            raise SystemExit(f"git ref {baseline.strip()!r} is not a commit")
+        return baseline.strip()
     if scenario != "s4":
         raise SystemExit("S2 requires --baseline <git-ref>. S4 defaults to origin/main or main when that ref exists.")
     for root in roots:
         for cand in ("origin/main", "main"):
-            if git_run(root, "rev-parse", "--verify", "--quiet", cand).returncode == 0:
+            if git_run(root, "rev-parse", "--verify", "--quiet", "--end-of-options", cand).returncode == 0:
                 return cand
     raise SystemExit("S4 could not find origin/main or main. Pass --baseline.")
 
@@ -1558,11 +1638,14 @@ def generate(
     scenario = scenario.lower()
     if scenario not in SCENARIOS:
         raise SystemExit(f"unknown scenario {scenario}. Use one of: {', '.join(SCENARIOS)}")
+    if slug is not None:
+        slug = require_slug(slug, "--slug")
 
     if data_file:
         payload = json.loads(data_file.read_text(encoding="utf-8"))
-        slug_value = slug or (payload.get("meta") or {}).get("slug") or "hand-map"
-        map_dir = out_dir / "xfg" / slug_value
+        raw_slug = slug or (payload.get("meta") or {}).get("slug") or "hand-map"
+        slug_value = require_slug(str(raw_slug), "--slug" if slug else "meta.slug")
+        map_dir = allocate_map_dir(out_dir, slug_value)
         map_dir.mkdir(parents=True, exist_ok=True)
         # Hand JSON is already the contract. Copy it next to the HTML so the
         # intermediate stays with the deliverable.
@@ -1585,8 +1668,8 @@ def generate(
         base = resolve_baseline(roots, baseline, scenario)
         diff = collect_diff(roots, base, current)
     payload = build_payload(codemap, overview, narratives, scenario, feature, diff, slug)
-    slug_value = payload["meta"]["slug"]
-    map_dir = out_dir / "xfg" / slug_value
+    slug_value = require_slug(str(payload["meta"]["slug"]), "slug")
+    map_dir = allocate_map_dir(out_dir, slug_value)
     map_dir.mkdir(parents=True, exist_ok=True)
     dest = map_dir / f"{slug_value}.json"
     dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

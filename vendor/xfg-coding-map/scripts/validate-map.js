@@ -62,8 +62,134 @@ function extractBlock(name) {
   }
   return null;
 }
+/* Parse a JSON value or the small JS-literal subset the template sample uses
+   (single quotes, unquoted keys, template strings, trailing commas).
+   Never compile or run the text: untrusted HTML must not become code. */
+function parseDataLiteral(input) {
+  const s = input;
+  let i = 0;
+  const fail = (msg) => { const err = new Error(msg); throw err; };
+  function skipWs() {
+    while (i < s.length && /[\s]/.test(s[i])) i++;
+  }
+  function identChar(c) { return !!c && /[A-Za-z0-9_$]/.test(c); }
+  function parseString(quote) {
+    i++;
+    let out = '';
+    while (i < s.length) {
+      const c = s[i];
+      if (c === quote) { i++; return out; }
+      if ((c === '\n' || c === '\r') && quote !== '`') fail('newline in string');
+      if (c === '\\') {
+        i++;
+        if (i >= s.length) fail('bad escape');
+        const e = s[i++];
+        if (e === 'n') { out += '\n'; continue; }
+        if (e === 'r') { out += '\r'; continue; }
+        if (e === 't') { out += '\t'; continue; }
+        if (e === 'b') { out += '\b'; continue; }
+        if (e === 'f') { out += '\f'; continue; }
+        if (e === '\\' || e === '/' || e === "'" || e === '"' || e === '`' || e === '$') { out += e; continue; }
+        if (e === 'u') {
+          const hex = s.slice(i, i + 4);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail('bad unicode escape');
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 4;
+          continue;
+        }
+        if (e === '\n' && quote === '`') continue;
+        fail('bad escape');
+      }
+      if (quote === '`' && c === '$' && s[i + 1] === '{') fail('template interpolation');
+      out += c;
+      i++;
+    }
+    fail('unterminated string');
+  }
+  function parseNumber() {
+    const m = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(s.slice(i));
+    if (!m) fail('number');
+    i += m[0].length;
+    return Number(m[0]);
+  }
+  function parseIdent() {
+    const start = i;
+    if (!/[A-Za-z_$]/.test(s[i] || '')) fail('identifier');
+    i++;
+    while (identChar(s[i])) i++;
+    return s.slice(start, i);
+  }
+  function parseValue() {
+    skipWs();
+    if (i >= s.length) fail('eof');
+    const c = s[i];
+    if (c === '{') return parseObject();
+    if (c === '[') return parseArray();
+    if (c === '"' || c === "'" || c === '`') return parseString(c);
+    if (c === '-' || (c >= '0' && c <= '9')) return parseNumber();
+    const word = parseIdent();
+    if (word === 'true') return true;
+    if (word === 'false') return false;
+    if (word === 'null') return null;
+    fail('unexpected ' + word);
+  }
+  function parseObject() {
+    i++;
+    const obj = Object.create(null);
+    skipWs();
+    if (s[i] === '}') { i++; return obj; }
+    while (true) {
+      skipWs();
+      let key;
+      if (s[i] === '"' || s[i] === "'") key = parseString(s[i]);
+      else key = parseIdent();
+      skipWs();
+      if (s[i] !== ':') fail('expected colon');
+      i++;
+      obj[key] = parseValue();
+      skipWs();
+      if (s[i] === ',') {
+        i++;
+        skipWs();
+        if (s[i] === '}') { i++; break; }
+        continue;
+      }
+      if (s[i] === '}') { i++; break; }
+      fail('expected comma or }');
+    }
+    return obj;
+  }
+  function parseArray() {
+    i++;
+    const arr = [];
+    skipWs();
+    if (s[i] === ']') { i++; return arr; }
+    while (true) {
+      arr.push(parseValue());
+      skipWs();
+      if (s[i] === ',') {
+        i++;
+        skipWs();
+        if (s[i] === ']') { i++; break; }
+        continue;
+      }
+      if (s[i] === ']') { i++; break; }
+      fail('expected comma or ]');
+    }
+    return arr;
+  }
+  const value = parseValue();
+  skipWs();
+  if (i !== s.length) fail('trailing junk');
+  return value;
+}
+
 function evalLiteral(lit) {
-  try { return new Function('return (' + lit + ')')(); }
+  if (typeof lit !== 'string') return undefined;
+  const trimmed = lit.trim();
+  try { return JSON.parse(trimmed); }
+  catch (e) { /* template sample uses JS object syntax, not strict JSON */ }
+  try { return parseDataLiteral(trimmed); }
   catch (e) { return undefined; }
 }
 

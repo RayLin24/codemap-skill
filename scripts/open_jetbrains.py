@@ -12,10 +12,11 @@ directories) and launches `<ide>.exe --line <line> <file>` with zero console fli
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, urlparse
 
 IDE_EXE_MAP = {
     "pycharm": ("pycharm64.exe", "pycharm.exe"),
@@ -73,21 +74,63 @@ def find_ide_executable(scheme: str) -> Path | None:
     return None
 
 
+_UNC_RE = re.compile(r"^[/\\]{2}")
+
+
+def _rejects_ide_path(target: str) -> bool:
+    """True when the path must not be handed to an IDE process.
+
+    Checked before any filesystem call so a UNC path cannot trigger an
+    outbound SMB connection (NTLM credential leak) via stat.
+    """
+    if not target or "\x00" in target or target in {".", ".."}:
+        return True
+    base = os.path.basename(target)
+    # IDE launchers treat a leading dash as their own flag or subcommand.
+    if target.startswith("-") or base.startswith("-"):
+        return True
+    # UNC, device namespace (\\.\ , \\?\ ), and scheme-relative //host/share.
+    if _UNC_RE.match(target) or _UNC_RE.match(target.replace("/", "\\")):
+        return True
+    return False
+
+
+def jetbrains_target(raw_uri: str) -> tuple[str, str] | None:
+    """Return (path, line) for a URI that is safe to open, else None.
+
+    ``parse_qs`` already percent-decodes once. A second ``unquote`` would turn
+    ``%255C%255C`` back into a UNC path and would corrupt names that contain
+    a literal percent sign.
+    """
+    parsed = urlparse(raw_uri)
+    qs = parse_qs(parsed.query, keep_blank_values=False)
+    file_vals = qs.get("file") or []
+    if not file_vals or not str(file_vals[0]).strip():
+        return None
+    target = str(file_vals[0]).strip()
+    # Windows drive path sometimes arrives as /D:/repo/file.py
+    if len(target) >= 3 and target[0] == "/" and target[2] == ":":
+        target = target[1:]
+    target = os.path.normpath(target)
+    if _rejects_ide_path(target):
+        return None
+    try:
+        if not Path(target).is_file():
+            return None
+    except OSError:
+        return None
+    line_vals = qs.get("line") or ["1"]
+    line_num = "".join(ch for ch in str(line_vals[0]) if ch.isdigit()) or "1"
+    return target, line_num
+
+
 def handle_uri(raw_uri: str) -> int:
     parsed = urlparse(raw_uri)
     scheme = (parsed.scheme or "").lower()
-    qs = parse_qs(parsed.query)
-    file_vals = qs.get("file") or []
-    if not file_vals:
+    opened = jetbrains_target(raw_uri)
+    if opened is None:
         return 1
-    target_file = unquote(file_vals[0])
-    # Normalize Windows drive path if accidentally prefixed with leading slash (/D:/...)
-    if len(target_file) >= 3 and target_file[0] == "/" and target_file[2] == ":":
-        target_file = target_file[1:]
-    target_file = os.path.normpath(target_file)
-
-    line_vals = qs.get("line") or ["1"]
-    line_num = "".join(ch for ch in line_vals[0] if ch.isdigit()) or "1"
+    target_file, line_num = opened
 
     exe = find_ide_executable(scheme)
     if not exe:
@@ -97,8 +140,10 @@ def handle_uri(raw_uri: str) -> int:
     if sys.platform == "win32":
         creation_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+    # ``--`` keeps a file whose name is a subcommand (diff, format, …) from
+    # being parsed as a launcher flag.
     subprocess.Popen(
-        [str(exe), "--line", line_num, target_file],
+        [str(exe), "--line", line_num, "--", target_file],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         creationflags=creation_flags,
