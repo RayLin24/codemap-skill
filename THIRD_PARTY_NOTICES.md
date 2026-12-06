@@ -24,7 +24,8 @@ This project does not vendor third-party Python packages. It embeds Lucide icon 
 - **Source**: https://github.com/fuzhengwei/xfg-coding-map-skills
 - **Commit**: `8be566f67495e5ca190b03edfea61d4c477ca6ae`
 - **License**: MIT, declared in upstream `SKILL.md`. Upstream ships no `LICENSE` file; the MIT text is recorded at `vendor/xfg-coding-map/LICENSE-MIT.txt`.
-- **What is vendored unchanged**: `assets/code-map-template.html` (engine; its MAP-DATA region still contains the upstream xfg-2-1 sample until `build-map.mjs` replaces it), `assets/example-map.json` (upstream contract sample, not this repo's demo), `assets/vendor/mermaid.min.js`, `references/data-spec.md`, `references/scenarios.md`, `scripts/build-map.mjs`, `scripts/validate-map.js`, `scripts/render-map.mjs`, `scripts/extract-diff.sh`.
+- **Vendored from that commit**: `assets/code-map-template.html` (engine; its MAP-DATA region still contains the upstream xfg-2-1 sample until `build-map.mjs` replaces it), `assets/example-map.json` (upstream contract sample, not this repo's demo), `assets/vendor/mermaid.min.js`, `references/data-spec.md`, `references/scenarios.md`, `scripts/build-map.mjs`, `scripts/validate-map.js`, `scripts/render-map.mjs`, `scripts/extract-diff.sh`.
+- **Local security patches** (see `vendor/xfg-coding-map/ATTRIBUTION.md`): `code-map-template.html` sets mermaid `securityLevel` to `strict`; `build-map.mjs` rejects a `--slug` that would escape `--out`; `validate-map.js` parses data literals and does not execute them. `render-map.mjs`, `extract-diff.sh`, the mermaid bundle, and the reference docs are unchanged.
 - **Not vendored**: upstream `case/` (course and business maps).
 - **This repo's code**: `scripts/xfg_map.py` builds the JSON contract from `codemap.json`, narrative JSON, and (for S2/S4) git diff, then calls `build-map.mjs`. The project license stays Apache-2.0.
 

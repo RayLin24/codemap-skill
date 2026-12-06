@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from collections import defaultdict
@@ -599,13 +600,37 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
     (out_dir / "MODULES.md").write_text("\n".join(lines), encoding="utf-8")
 
 
+_VIEWER_SLOT = re.compile(r"__PAGE_TITLE__|__CODEMAP_JSON__")
+
+
+def embed_viewer_json(value: Any) -> str:
+    """JSON text that is safe to drop into a <script> element.
+
+    `<` is written as a JS escape so a title or repo name cannot close the
+    script tag or the surrounding HTML. The replacement is still valid JSON.
+    """
+    raw = json.dumps(value, ensure_ascii=False)
+    return (
+        raw.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
 def write_viewer_html(view: dict[str, Any], out_path: Path) -> None:
     """Compile zero-dependency interactive codemap.html dashboard."""
     tpl = TEMPLATE_PATH.read_text(encoding="utf-8")
-    # Safely embed JSON inside <script> tag
-    json_str = json.dumps(view, ensure_ascii=False).replace("</", "<\\/")
-    html = tpl.replace("__PAGE_TITLE__", f"{view['title']} · CodeMap").replace("__CODEMAP_JSON__", json_str)
-    out_path.write_text(html, encoding="utf-8")
+    title = html.escape(f"{view.get('title') or ''} · CodeMap", quote=True)
+    json_str = embed_viewer_json(view)
+
+    def fill(match: re.Match[str]) -> str:
+        # Insert each slot once. Do not scan the inserted title or JSON, or a
+        # title of "__CODEMAP_JSON__" would swallow the payload.
+        return title if match.group(0) == "__PAGE_TITLE__" else json_str
+
+    out_path.write_text(_VIEWER_SLOT.sub(fill, tpl), encoding="utf-8")
 
 
 def render_all(codemap_data: dict[str, Any], out_dir: Path, stale_features: list[str] | None = None) -> dict[str, Any]:

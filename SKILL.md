@@ -178,4 +178,6 @@ node "<skill-dir>/vendor/xfg-coding-map/scripts/validate-map.js" "<slug>.html"
 node "<skill-dir>/vendor/xfg-coding-map/scripts/render-map.mjs" --html "<slug>.html"
 ```
 
+`validate-map.js` 只解析 MAP-DATA 里的 JSON / 数据字面量，不会执行 HTML 里的脚本。对不信任的 HTML 也只做结构检查。
+
 静态校验必须 0 错误。有 Node 22+ 和 Chrome 时再跑渲染验收；没跑过就不能说 PNG/SVG 已经生成。字段契约以 `vendor/xfg-coding-map/references/data-spec.md` 为准。已知边界见 [reference.md](reference.md#三栏代码地图)。

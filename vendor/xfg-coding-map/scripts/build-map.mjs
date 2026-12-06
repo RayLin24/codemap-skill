@@ -25,6 +25,7 @@ const VALIDATOR = path.join(skillRoot, 'scripts/validate-map.js');
 const MERMAID_VENDOR = path.join(skillRoot, 'assets/vendor/mermaid.min.js');
 
 const KNOWN_TABS = ['over', 'seq', 'flow'];
+const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const TAB_LABELS = {over: '🗺 全景图', seq: '⏱ 时序图', flow: '🔀 流程图'};
 const DOC_BADGES = ['新增', '调整', '测试', '复用'];
 const TREE_TYPES = ['module', 'pkg', 'class', 'iface', 'method'];
@@ -112,10 +113,26 @@ function pruneTabs(html, tabs) {
   return html;
 }
 
+function commentLabel(dataFile) {
+  /* Basename is interpolated into a block comment. Strip comment terminators,
+     angle brackets, and path separators so a hostile filename cannot break
+     out of the comment or the surrounding <script>. */
+  const cleaned = path.basename(dataFile).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 80);
+  return cleaned || 'map.json';
+}
+
+function assertInside(outDir, target) {
+  const root = path.resolve(outDir);
+  const abs = path.resolve(target);
+  const rel = path.relative(root, abs);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) fail('拒绝写到输出目录之外：' + target);
+  return abs;
+}
+
 function buildDataRegion(D, tabs, dataFile) {
   const lines = [];
   lines.push('/* ════════ MAP-DATA-START ════════ */');
-  lines.push(`/* 由 scripts/build-map.mjs 从 ${path.basename(dataFile)} 生成于 ${new Date().toISOString().slice(0, 10)}；数据规范见 references/data-spec.md */`);
+  lines.push(`/* 由 scripts/build-map.mjs 从 ${commentLabel(dataFile)} 生成于 ${new Date().toISOString().slice(0, 10)}；数据规范见 references/data-spec.md */`);
   lines.push('');
   lines.push(`/* MAP_META：全部元信息。slug 派生 localStorage 欢迎层 key，每张图必须唯一 */`);
   lines.push(`const MAP_META = ${jsLiteral(D.meta)};`);
@@ -146,12 +163,18 @@ function main() {
     process.exit(0);
   }
   if (!o.data || !o.out) fail('Required: --data 和 --out');
+  /* CLI slug is not the same value validateContract checks (meta.slug).
+     Reject it before any read or write so `--slug ../evil` cannot escape --out. */
+  if (o.slug !== undefined && !SLUG_RE.test(o.slug)) {
+    fail('--slug 只能含字母数字、连字符、下划线，且不能是路径：' + o.slug);
+  }
   const dataFile = path.resolve(o.data);
   const outDir = path.resolve(o.out);
   const D = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
   const tabs = validateContract(D);
   const slug = o.slug || D.meta.slug;
-  const outHtml = path.join(outDir, slug + '.html');
+  if (!SLUG_RE.test(slug)) fail('输出 slug 不合法：' + slug);
+  const outHtml = assertInside(outDir, path.join(outDir, slug + '.html'));
   if (fs.existsSync(outHtml) && !o.force)
     fail('产物已存在，先人工检查再决定，确认覆盖请加 --force：' + outHtml);
 
