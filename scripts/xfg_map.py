@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from collections import defaultdict
 from pathlib import Path
@@ -323,6 +324,18 @@ def walk_visible(tree: dict[str, Any] | None) -> list[dict[str, Any]]:
     return out
 
 
+def _iter_flow_steps(nodes: list[Any] | None) -> list[dict[str, Any]]:
+    """Flatten top-level flow nodes and any nested loop.steps without mutating input."""
+    out: list[dict[str, Any]] = []
+    for item in nodes or []:
+        if not isinstance(item, dict):
+            continue
+        out.append(item)
+        if item.get("kind") == "loop":
+            out.extend(_iter_flow_steps(item.get("steps")))
+    return out
+
+
 def code_refs(narrative: dict[str, Any]) -> list[dict[str, Any]]:
     refs: list[dict[str, Any]] = []
 
@@ -333,9 +346,8 @@ def code_refs(narrative: dict[str, Any]) -> list[dict[str, Any]]:
             for x in item:
                 take(x)
 
-    for step in narrative.get("flow") or []:
-        if isinstance(step, dict):
-            take(step.get("code"))
+    for step in _iter_flow_steps(narrative.get("flow")):
+        take(step.get("code"))
     for bucket in ("rules", "pitfalls", "key_steps"):
         for item in narrative.get(bucket) or []:
             if isinstance(item, dict):
@@ -353,9 +365,7 @@ def file_matches(ref_file: str, path: str) -> bool:
 
 def blurb_for(symbol: str, file: str, narrative: dict[str, Any]) -> str:
     want = norm_symbol(symbol)
-    for step in narrative.get("flow") or []:
-        if not isinstance(step, dict):
-            continue
+    for step in _iter_flow_steps(narrative.get("flow")):
         codes = step.get("code") or []
         if isinstance(codes, dict):
             codes = [codes]
@@ -384,7 +394,7 @@ def class_name_for(path: str, symbols: list[str]) -> str:
     return base
 
 
-def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> dict[str, list[str]]:
+def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> dict[str, Any]:
     """One/two hop callers of feature files, plus contained method labels.
 
     Unified features often list only the API module. The page that calls it is
@@ -410,7 +420,8 @@ def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> di
                 if rel == "contains" and sf and sf in known:
                     parent_file = sf
                     child = nodes.get(tgt) or {}
-                    if child.get("source_file") and child.get("source_file").replace("\\", "/") != parent_file:
+                    child_sf = child.get("source_file")
+                    if isinstance(child_sf, str) and child_sf.replace("\\", "/") != parent_file:
                         continue
                     label = child.get("label") or ""
                     if label and not is_noise_symbol(label):
@@ -476,7 +487,7 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
             _add_external(externals, ex)
 
         seeds = set(feature_files(feat))
-        enriched = enrich_files_from_graphs(seeds, graphs) if graphs else {"files": sorted(seeds), "methods": {}}
+        enriched: dict[str, Any] = enrich_files_from_graphs(seeds, graphs) if graphs else {"files": sorted(seeds), "methods": {}}
         symbol_pool: dict[str, list[str]] = defaultdict(list)
         for side in ("backend", "frontend"):
             side_feat = side_feature(codemap, feat, side)
@@ -756,8 +767,8 @@ def build_overview(classes: list[dict[str, Any]], edges: list[tuple[str, str]], 
                 lines.append(f"    {pair[0]} --> {pair[1]}")
     if not seen_e and len(classes) >= 2:
         ordered = [c for c in classes if c["token"] in ids]
-        for a, b in zip(ordered, ordered[1:]):
-            lines.append(f"    {ids[a['token']]} --> {ids[b['token']]}")
+        for prev_cls, next_cls in zip(ordered, ordered[1:], strict=False):
+            lines.append(f"    {ids[prev_cls['token']]} --> {ids[next_cls['token']]}")
     buckets: dict[str, list[str]] = defaultdict(list)
     for c in classes:
         buckets[styles[c["token"]]].append(ids[c["token"]])
@@ -896,48 +907,68 @@ def build_flow(model: dict[str, Any], styles: dict[str, str], scenario: str) -> 
         return found[:4]
 
     if flow_steps:
-        for i, step in enumerate(flow_steps, start=1):
-            extra = "<br/>".join(mermaid_text(t) for t in tokens_for_step(step))
-            if step.get("kind") == "decision":
-                q = mermaid_text(step.get("question") or step.get("title") or "判断")
-                did = node_id(f"D{i}", used)
-                nodes.append((did, q, "warnc"))
-                yes = mermaid_text(step.get("yes") or "是")
-                no = mermaid_text(step.get("no") or "否")
-                yid = node_id(f"Y{i}", used)
-                nid_ = node_id(f"N{i}", used)
-                ylab = yes + (("<br/>" + extra) if extra else "")
-                nodes.append((yid, ylab, "newc"))
-                nodes.append((nid_, no, "errc"))
-                # edges recorded after we know ids; store on the step via parallel lists
-                step["_ids"] = (did, yid, nid_)
-            else:
-                title = mermaid_text(step.get("title") or f"步骤{i}")
-                sid = node_id(f"S{i}", used)
-                label = mark_new(title, "newc") + (("<br/>" + extra) if extra else "")
-                nodes.append((sid, label, "newc"))
-                step["_ids"] = (sid,)
+        flow_edges: list[str] = []
+        step_seq = [0]
+
+        def emit_sequence(items: list[dict[str, Any]], incoming: str) -> tuple[str, str]:
+            """Emit nodes and edges for a sequence of steps; return (first_id, last_id)."""
+            first_id = ""
+            prev_id = incoming
+            for step in items:
+                if not isinstance(step, dict):
+                    continue
+                kind = step.get("kind") or "step"
+                if kind == "loop":
+                    inner = [s for s in (step.get("steps") or []) if isinstance(s, dict)]
+                    if inner:
+                        loop_first, loop_last = emit_sequence(inner, prev_id)
+                        if loop_first and not first_id:
+                            first_id = loop_first
+                        if loop_first and loop_last:
+                            loop_lbl = mermaid_text(step.get("title") or "重复")[:16]
+                            flow_edges.append(f"    {loop_last} -.->|{loop_lbl}| {loop_first}")
+                            prev_id = loop_last
+                        continue
+                step_seq[0] += 1
+                idx = step_seq[0]
+                extra = "<br/>".join(mermaid_text(t) for t in tokens_for_step(step))
+                if kind == "decision":
+                    q = mermaid_text(step.get("question") or step.get("title") or "判断")
+                    did = node_id(f"D{idx}", used)
+                    nodes.append((did, q, "warnc"))
+                    yes = mermaid_text(step.get("yes") or "是")
+                    no = mermaid_text(step.get("no") or "否")
+                    yid = node_id(f"Y{idx}", used)
+                    nid_ = node_id(f"N{idx}", used)
+                    ylab = yes + (("<br/>" + extra) if extra else "")
+                    nodes.append((yid, ylab, "newc"))
+                    nodes.append((nid_, no, "errc"))
+                    if not first_id:
+                        first_id = did
+                    if prev_id:
+                        flow_edges.append(f"    {prev_id} --> {did}")
+                    flow_edges.append(f"    {did} -->|是| {yid}")
+                    flow_edges.append(f"    {did} -->|否| {nid_}")
+                    prev_id = yid
+                else:
+                    title = mermaid_text(step.get("title") or f"步骤{idx}")
+                    sid = node_id(f"S{idx}", used)
+                    label = mark_new(title, "newc") + (("<br/>" + extra) if extra else "")
+                    nodes.append((sid, label, "newc"))
+                    if not first_id:
+                        first_id = sid
+                    if prev_id:
+                        flow_edges.append(f"    {prev_id} --> {sid}")
+                    prev_id = sid
+            return first_id, prev_id
+
+        _, prev = emit_sequence(flow_steps, "")
         for nid, label, _m in nodes:
             if nid.startswith("D") or re.match(r"D\d", nid):
                 lines.append(f"    {nid}{{{json_quote(label)}}}")
             else:
                 lines.append(f"    {nid}[{json_quote(label)}]")
-        prev = ""
-        for step in flow_steps:
-            ids = step.get("_ids") or ()
-            if not ids:
-                continue
-            if step.get("kind") == "decision":
-                did, yid, nid_ = ids
-                if prev:
-                    lines.append(f"    {prev} --> {did}")
-                lines.append(f"    {did} -->|是| {yid}")
-                lines.append(f"    {did} -->|否| {nid_}")
-                prev = yid
-            else:
-                if prev:
-                    lines.append(f"    {prev} --> {ids[0]}")
-                prev = ids[0]
+        lines.extend(flow_edges)
         pitfalls = [p for p in (narrative.get("pitfalls") or []) if isinstance(p, dict)]
         if pitfalls and prev:
             pit = pitfalls[0]
@@ -966,7 +997,7 @@ def build_flow(model: dict[str, Any], styles: dict[str, str], scenario: str) -> 
             lines.append(f"    {nid}[{json_quote(mermaid_text(label))}]")
             chain_nodes.append(nid)
             nodes.append((nid, label, "newc" if mclass == "newc" else mclass))
-        for a, b in zip(chain_nodes, chain_nodes[1:]):
+        for a, b in zip(chain_nodes, chain_nodes[1:], strict=False):
             lines.append(f"    {a} --> {b}")
         if not chain_nodes and classes:
             nid = node_id(classes[0]["token"], used)
@@ -1057,10 +1088,15 @@ def build_docs_and_tree(
                 bits.append(li("调出", "、".join(sorted(callees[c["file"]]))))
             if callers.get(c["file"]):
                 bits.append(li("调入", "、".join(sorted(callers[c["file"]]))))
-            matched_rules = [r for r in rules if file_matches((r.get("code") or {}).get("file", "") if isinstance(r.get("code"), dict) else "", c["file"])]
+            def _matches_item_code(item: dict[str, Any], target_file: str) -> bool:
+                code = item.get("code")
+                refs = code if isinstance(code, list) else ([code] if isinstance(code, dict) else [])
+                return any(isinstance(ref, dict) and file_matches(ref.get("file") or "", target_file) for ref in refs)
+
+            matched_rules = [r for r in rules if _matches_item_code(r, c["file"])]
             if matched_rules:
                 bits.append(li("规则", matched_rules[0].get("title") or ""))
-            matched_pits = [p for p in pitfalls if file_matches((p.get("code") or {}).get("file", "") if isinstance(p.get("code"), dict) else "", c["file"])]
+            matched_pits = [p for p in pitfalls if _matches_item_code(p, c["file"])]
             if matched_pits:
                 bits.append(li("容易忽略", matched_pits[0].get("desc") or matched_pits[0].get("title") or ""))
         if scenario == "s3" and c["role"] not in {"table", "external"}:
@@ -1152,7 +1188,7 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
     def stop(tab: str, tree: str | None, sl: str, title: str, text: str) -> dict[str, Any]:
         # title and sl are interpolated into HTML attributes / innerHTML.
         # text is built by the caller and may contain the tags we add on purpose.
-        short = esc(sl)[:6] or "一站"
+        short = esc((sl or "")[:6]) or "一站"
         return {"tab": tab, "tree": tree, "sl": short, "title": esc(title), "text": text}
 
     def find_name(role: str) -> str | None:
@@ -1224,7 +1260,12 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
 
     if scenario == "s2":
         base = (diff or {}).get("baseline") or ""
-        tail = f"回退基线是 <b>{esc(base)}</b>。本次 diff 里没有单独标出迁移脚本。" if not (diff or {}).get("migrations") else f"回退基线是 <b>{esc(base)}</b>。diff 含这些迁移相关文件：{esc(', '.join(diff.get('migrations') or []))}。"
+        migrations = (diff or {}).get("migrations") or []
+        tail = (
+            f"回退基线是 <b>{esc(base)}</b>。本次 diff 里没有单独标出迁移脚本。"
+            if not migrations
+            else f"回退基线是 <b>{esc(base)}</b>。diff 含这些迁移相关文件：{esc(', '.join(migrations))}。"
+        )
         stops.append(stop("over", None, "回退", "最后一站 · 回退", tail + " 可以按左树把变更文件再点一遍。"))
     elif scenario == "s4":
         stops.append(stop("over", None, "清单", "最后一站 · 评审清单",
@@ -1254,11 +1295,6 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
     # Renumber titles loosely; keep first and last. Cap at 10.
     if len(stops) > 10:
         stops = stops[:9] + stops[-1:]
-    for i, s in enumerate(stops, start=1):
-        if s["tree"] is None and i not in {1, len(stops)}:
-            continue
-        # Keep authored titles; ensure sl length.
-        s["sl"] = s["sl"][:6]
     return stops
 
 
@@ -1359,10 +1395,10 @@ def collect_diff(roots: list[Path], baseline: str, current: str) -> dict[str, An
             continue
         used_root = str(top)
 
-        def locals_for(raw: str) -> list[str]:
+        def locals_for(raw: str, group: list[tuple[Path, str]] = members) -> list[str]:
             raw = raw.replace("\\", "/")
             found: list[str] = []
-            for _root, prefix in members:
+            for _root, prefix in group:
                 if not prefix:
                     found.append(raw)
                     continue
@@ -1608,10 +1644,18 @@ def resolve_baseline(roots: list[Path], baseline: str | None, scenario: str) -> 
 def run_build(data_path: Path, out_dir: Path, force: bool, slug: str | None) -> str:
     if not BUILD_MAP.is_file():
         raise SystemExit(f"vendored build-map.mjs is missing: {BUILD_MAP}")
-    node = subprocess.run(["node", "--version"], capture_output=True, text=True)
+    node_bin = shutil.which("node")
+    if not node_bin:
+        raise SystemExit("node is required to build the three-pane map (vendor/xfg-coding-map/scripts/build-map.mjs)")
+    try:
+        node = subprocess.run([node_bin, "--version"], capture_output=True, text=True)
+    except OSError as exc:
+        raise SystemExit(
+            f"node is required to build the three-pane map (vendor/xfg-coding-map/scripts/build-map.mjs): {exc}"
+        ) from exc
     if node.returncode != 0:
         raise SystemExit("node is required to build the three-pane map (vendor/xfg-coding-map/scripts/build-map.mjs)")
-    cmd = ["node", str(BUILD_MAP), "--data", str(data_path), "--out", str(out_dir)]
+    cmd = [node_bin, str(BUILD_MAP), "--data", str(data_path), "--out", str(out_dir)]
     if slug:
         cmd.extend(["--slug", slug])
     if force:
@@ -1653,7 +1697,15 @@ def generate(
         if data_file.resolve() != dest.resolve():
             dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         log = run_build(data_file if data_file.resolve() != dest.resolve() else dest, map_dir, force, slug_value)
-        return {"scenario": scenario, "slug": slug_value, "json": str(dest), "dir": str(map_dir), "log": log, "hand": True}
+        return {
+            "scenario": scenario,
+            "slug": slug_value,
+            "json": str(dest),
+            "html": str(map_dir / f"{slug_value}.html"),
+            "dir": str(map_dir),
+            "log": log,
+            "hand": True,
+        }
 
     cm_path = out_dir / "codemap.json"
     if not cm_path.is_file():

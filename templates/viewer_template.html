@@ -1089,6 +1089,31 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     t._tid = setTimeout(() => t.classList.remove("show"), 2400);
   }
 
+  function copyText(text, successMsg) {
+    const val = String(text || "");
+    const fallback = () => {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = val;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast(ok ? successMsg : "复制失败，请手动复制");
+      } catch (_) {
+        showToast("复制失败，请手动复制");
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(val).then(() => showToast(successMsg)).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
   function absPath(relFile, repoHint) {
     if (!relFile) return "";
     if (/^[A-Za-z]:[\\/]/.test(relFile) || relFile.startsWith("/")) return relFile.replace(/\\/g, "/");
@@ -1228,7 +1253,8 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     return `<div class="tldr-grid">${tldr.map((t, i) => {
       const [ico, defKey] = KEYS[i % KEYS.length];
       const k = (t && typeof t === "object") ? (t.k || defKey) : defKey;
-      const v = (t && typeof t === "object") ? (t.v || "") : t;
+      let v = String((t && typeof t === "object") ? (t.v || "") : (t || "")).trim();
+      if (v.startsWith(k + "：") || v.startsWith(k + ":")) v = v.slice(k.length + 1).trim();
       return `<div class="tldr-card"><div class="tldr-ico">${icon(ico, "ico-sm")}</div><div><div class="tldr-k">${esc(k)}</div><div class="tldr-v">${txt(v)}</div></div></div>`;
     }).join("")}</div>`;
   }
@@ -1269,7 +1295,9 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     if (raw === "tables") { state.view = "tables"; return; }
     if (raw.startsWith("feature/")) {
       const [pathPart, qs] = raw.split("?");
-      const fk = decodeURIComponent(pathPart.slice("feature/".length));
+      let fk = "";
+      try { fk = decodeURIComponent(pathPart.slice("feature/".length)); }
+      catch (_) { state.view = "overview"; return; }
       if ((DATA.features || []).some(f => f.key === fk)) {
         state.view = `feature:${fk}`;
         const params = new URLSearchParams(qs || "");
@@ -2058,8 +2086,9 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       }
     } else if (state.tab === "rules") {
       const statesList = (sm.states && sm.states.length) ? sm.states : (f.statuses || []).map(s => ({ code: s, desc: "状态值" }));
-      const rulesBlock = rulesV2.length
-        ? `<section class="card"><div class="card-head"><h2>${icon("scale")}关键规则</h2><span class="tag tag-blue">${rulesV2.length} 条</span></div>${ruleCards(rulesV2, false)}</section>
+      const hasV2RulesOrPitfalls = rulesV2.length > 0 || pitfalls.some(p => p && typeof p === "object");
+      const rulesBlock = hasV2RulesOrPitfalls
+        ? `${(rulesV2.length || rules.length) ? `<section class="card"><div class="card-head"><h2>${icon("scale")}关键规则</h2><span class="tag tag-blue">${(rulesV2.length ? rulesV2 : rules).length} 条</span></div>${ruleCards(rulesV2.length ? rulesV2 : rules, false)}</section>` : ""}
            ${pitfalls.length ? `<section class="card"><div class="card-head"><h2>${icon("alert")}容易踩的坑</h2><span class="tag tag-amber">${pitfalls.length} 条</span></div>${ruleCards(pitfalls, true)}</section>` : ""}`
         : `<div class="grid-2">
           <section class="card">
@@ -2238,14 +2267,30 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     `;
   }
 
-  function renderFullstackTable() {
+  function filteredFullstackLinks() {
     const allLinks = DATA.matched_links || [];
     const q = state.fsQuery.trim().toLowerCase();
-    const links = allLinks.filter(lk => {
+    return allLinks.filter(lk => {
       if (state.fsMethodFilter !== "ALL" && (lk.method || "").toUpperCase() !== state.fsMethodFilter) return false;
       if (!q) return true;
-      return `${lk.be_path} ${lk.fe_url} ${lk.fe_file} ${lk.be_file} ${lk.be_handler} ${Object.keys(lk.tables || {}).join(" ")}`.toLowerCase().includes(q);
+      return `${lk.be_path} ${lk.fe_url} ${lk.fe_file} ${lk.be_file} ${lk.be_handler} ${lk.fe_handler || ""} ${Object.keys(lk.tables || {}).join(" ")}`.toLowerCase().includes(q);
     });
+  }
+
+  function renderFullstackRows(links) {
+    return links.map(lk => `
+      <tr>
+        <td><span class="method-badge m-${esc(lk.method || "ANY")}">${esc(lk.method || "REQ")}</span></td>
+        <td><code>${esc(lk.be_path || lk.fe_url)}</code></td>
+        <td>${codeChip(lk.fe_file, lk.fe_line, lk.fe_handler, "fe")}</td>
+        <td>${codeChip(lk.be_file, lk.be_line, lk.be_handler, "be")}</td>
+        <td>${Object.keys(lk.tables || {}).map(t => `<span class="tag tag-rose tag-mono" style="margin:1px">${esc(t)}</span>`).join("") || "-"}</td>
+      </tr>`).join("");
+  }
+
+  function renderFullstackTable() {
+    const allLinks = DATA.matched_links || [];
+    const links = filteredFullstackLinks();
 
     return `
       <nav class="breadcrumb"><button class="crumb-btn" data-nav="overview">${icon("compass", "ico-xs")}<span>系统总览</span></button>${icon("chevronRight", "ico-xs")}<span class="crumb-current">前后端全栈接口对照</span></nav>
@@ -2267,25 +2312,31 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
         <div class="table-wrap">
           <table>
             <thead><tr><th>方法</th><th>接口路径</th><th>前端调用点</th><th>后端处理入口</th><th>涉及库表</th></tr></thead>
-            <tbody>
-              ${links.map(lk => `
-                <tr>
-                  <td><span class="method-badge m-${esc(lk.method || "ANY")}">${esc(lk.method || "REQ")}</span></td>
-                  <td><code>${esc(lk.be_path || lk.fe_url)}</code></td>
-                  <td>${codeChip(lk.fe_file, lk.fe_line, lk.fe_handler, "fe")}</td>
-                  <td>${codeChip(lk.be_file, lk.be_line, lk.be_handler, "be")}</td>
-                  <td>${Object.keys(lk.tables || {}).map(t => `<span class="tag tag-rose tag-mono" style="margin:1px">${esc(t)}</span>`).join("") || "-"}</td>
-                </tr>`).join("")}
-            </tbody>
+            <tbody id="fsTableBody">${renderFullstackRows(links)}</tbody>
           </table>
         </div>
       </section>`;
   }
 
-  function renderTablesCatalog() {
+  function filteredTables() {
     const all = DATA.all_tables || [];
     const q = state.tableFilter.trim().toLowerCase();
-    const tbls = q ? all.filter(t => `${t.name} ${t.desc} ${(t.features || []).join(" ")}`.toLowerCase().includes(q)) : all;
+    return q ? all.filter(t => `${t.name} ${t.desc} ${(t.features || []).join(" ")}`.toLowerCase().includes(q)) : all;
+  }
+
+  function renderTableRows(tbls) {
+    return tbls.map(t => `
+      <tr>
+        <td><code><strong>${esc(t.name)}</strong></code></td>
+        <td>${(t.features || []).map(fk => `<button class="tag tag-blue" style="cursor:pointer;margin:1px" data-open-feat="${esc(fk)}">${esc(fk)}</button>`).join("")}</td>
+        <td><span class="tag ${String(t.ops).includes("W") ? "tag-rose" : "tag-green"} tag-mono">${esc(t.ops)}</span></td>
+        <td style="color:var(--text-2)">${esc(t.desc || "-")}</td>
+      </tr>`).join("");
+  }
+
+  function renderTablesCatalog() {
+    const all = DATA.all_tables || [];
+    const tbls = filteredTables();
 
     return `
       <nav class="breadcrumb"><button class="crumb-btn" data-nav="overview">${icon("compass", "ico-xs")}<span>系统总览</span></button>${icon("chevronRight", "ico-xs")}<span class="crumb-current">数据库表全集</span></nav>
@@ -2297,47 +2348,78 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       </section>
       <section class="card">
         <div class="card-head">
-          <h2>${icon("database")}数据表目录（显示 ${tbls.length} / ${all.length}）</h2>
+          <h2>${icon("database")}数据表目录（显示 <span id="tblCountSpan">${tbls.length}</span> / ${all.length}）</h2>
           <input id="tblFilterInput" class="inline-filter" type="search" value="${esc(state.tableFilter)}" placeholder="按表名、模块或用途关键词筛选..." />
         </div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>表名</th><th>所属业务模块</th><th>读/写</th><th>用途说明</th></tr></thead>
-            <tbody>
-              ${tbls.map(t => `
-                <tr>
-                  <td><code><strong>${esc(t.name)}</strong></code></td>
-                  <td>${(t.features || []).map(fk => `<button class="tag tag-blue" style="cursor:pointer;margin:1px" data-open-feat="${esc(fk)}">${esc(fk)}</button>`).join("")}</td>
-                  <td><span class="tag ${String(t.ops).includes("W") ? "tag-rose" : "tag-green"} tag-mono">${esc(t.ops)}</span></td>
-                  <td style="color:var(--text-2)">${esc(t.desc || "-")}</td>
-                </tr>`).join("")}
-            </tbody>
+            <tbody id="tblTableBody">${renderTableRows(tbls)}</tbody>
           </table>
         </div>
       </section>`;
   }
 
+  function collectTreeMatches(tree, kw, feat, repoHint, seen, out) {
+    if (!tree || out.length >= 40) return;
+    const hay = `${tree.symbol || ""} ${tree.file || ""}`.toLowerCase();
+    if (hay.includes(kw) && tree.file) {
+      const sig = `${repoHint}|${tree.file}|${tree.line || 0}|${tree.symbol || ""}`;
+      if (!seen.has(sig)) {
+        seen.add(sig);
+        out.push({ feat, symbol: tree.symbol || "", file: tree.file, line: tree.line || 0, role: tree.role || "core", repo: repoHint });
+      }
+    }
+    (tree.children || []).forEach(ch => collectTreeMatches(ch, kw, feat, repoHint, seen, out));
+  }
+
   function renderSearch(q) {
     const kw = q.trim().toLowerCase();
-    const hitsFeat = [], hitsApi = [], hitsTable = [];
+    const hitsFeat = [], hitsApi = [], hitsPage = [], hitsSymbol = [], hitsTable = [];
+    const seenApi = new Set(), seenSym = new Set();
     (DATA.features || []).forEach(f => {
       const hay = JSON.stringify([f.key, f.zh_name, f.one_liner, f.menu_group, f.narrative]).toLowerCase();
       if (hay.includes(kw)) hitsFeat.push(f);
+      (f.fe_pages || []).forEach(pg => {
+        if (`${pg.path || ""} ${pg.title || ""} ${pg.file || ""} ${pg.menu_code || ""}`.toLowerCase().includes(kw)) {
+          hitsPage.push({ feat: f, pg });
+        }
+        (pg.trees || []).forEach(t => collectTreeMatches(t, kw, f, "fe", seenSym, hitsSymbol));
+      });
       (f.be_apis || []).forEach(ep => {
-        if (`${ep.method} ${ep.full_path} ${ep.handler} ${ep.summary}`.toLowerCase().includes(kw)) hitsApi.push({ feat: f, ep });
+        if (`${ep.method} ${ep.full_path} ${ep.path || ""} ${ep.handler} ${ep.summary} ${ep.file || ""}`.toLowerCase().includes(kw)) {
+          const sig = `${ep.method}|${ep.full_path || ep.path}|${ep.file}|${ep.line}`;
+          if (!seenApi.has(sig)) { seenApi.add(sig); hitsApi.push({ feat: f, ep }); }
+        }
+        collectTreeMatches(ep.tree, kw, f, "be", seenSym, hitsSymbol);
+      });
+      (f.fullstack_links || []).forEach(lk => {
+        collectTreeMatches(lk.be_tree, kw, f, "be", seenSym, hitsSymbol);
+      });
+      (f.fe_files || []).forEach(fp => {
+        if (fp.toLowerCase().includes(kw) && hitsSymbol.length < 40) {
+          const sig = `fe|${fp}|0|`;
+          if (!seenSym.has(sig)) { seenSym.add(sig); hitsSymbol.push({ feat: f, symbol: "", file: fp, line: 0, role: "frontend", repo: "fe" }); }
+        }
+      });
+      (f.be_files || []).forEach(fp => {
+        if (fp.toLowerCase().includes(kw) && hitsSymbol.length < 40) {
+          const sig = `be|${fp}|0|`;
+          if (!seenSym.has(sig)) { seenSym.add(sig); hitsSymbol.push({ feat: f, symbol: "", file: fp, line: 0, role: "service", repo: "be" }); }
+        }
       });
     });
     (DATA.all_tables || []).forEach(t => {
       if (`${t.name} ${t.desc}`.toLowerCase().includes(kw)) hitsTable.push(t);
     });
 
-    const totalHits = hitsFeat.length + hitsApi.length + hitsTable.length;
+    const totalHits = hitsFeat.length + hitsPage.length + hitsApi.length + hitsSymbol.length + hitsTable.length;
     if (!totalHits) {
       const suggestions = (DATA.features || []).slice(0, 5).map(f => f.zh_name || f.key);
       return `
         <section class="card empty-state">
           ${icon("search", "ico-lg")}
-          <p>未找到与「<strong>${esc(q)}</strong>」匹配的模块、接口或数据库表，试试以下关键词：</p>
+          <p>未找到与「<strong>${esc(q)}</strong>」匹配的模块、页面、接口、函数或数据库表，试试以下关键词：</p>
           <div class="suggest-chips">
             ${suggestions.map(s => `<button class="filter-pill" data-suggest="${esc(s)}">${esc(s)}</button>`).join("")}
           </div>
@@ -2350,7 +2432,9 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
           <div class="hero-title-group"><h1>搜索结果：「${esc(q)}」</h1></div>
           <div class="hero-meta">
             <span class="tag tag-blue">${hitsFeat.length} 个模块</span>
+            ${hitsPage.length ? `<span class="tag tag-purple">${hitsPage.length} 个页面</span>` : ""}
             <span class="tag tag-green">${hitsApi.length} 个接口</span>
+            ${hitsSymbol.length ? `<span class="tag tag-amber">${hitsSymbol.length} 处函数/文件</span>` : ""}
             <span class="tag tag-rose">${hitsTable.length} 张表</span>
           </div>
         </div>
@@ -2360,6 +2444,13 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
           <div class="feat-mini-top"><div><div class="feat-mini-title">${esc(f.zh_name || f.key)}</div><div class="feat-mini-key">${esc(f.key)}</div></div><span class="feat-mini-arrow">${icon("arrowRight", "ico-sm")}</span></div>
           <div class="feat-mini-desc">${esc(f.one_liner || "")}</div>
         </button>`).join("")}</div></section>` : ""}
+      ${hitsPage.length ? `<section class="card"><div class="card-head"><h2>${icon("monitor")}匹配前端页面</h2></div><div class="table-wrap"><table><thead><tr><th>模块</th><th>页面标题</th><th>路由路径</th><th>源码文件</th></tr></thead><tbody>
+        ${hitsPage.slice(0, 30).map(({ feat, pg }) => `<tr>
+          <td><button class="tag tag-blue" style="cursor:pointer" data-open-feat="${esc(feat.key)}">${esc(feat.zh_name || feat.key)}</button></td>
+          <td><strong>${esc(pg.title || "-")}</strong></td>
+          <td><code>${esc(pg.path || "")}</code></td>
+          <td>${codeChip(pg.file, 1, "", "fe")}</td>
+        </tr>`).join("")}</tbody></table></div></section>` : ""}
       ${hitsApi.length ? `<section class="card"><div class="card-head"><h2>${icon("server")}匹配接口（前 40 条）</h2></div><div class="table-wrap"><table><thead><tr><th>模块</th><th>方法</th><th>路径</th><th>入口代码</th></tr></thead><tbody>
         ${hitsApi.slice(0, 40).map(({ feat, ep }) => `<tr>
           <td><button class="tag tag-blue" style="cursor:pointer" data-open-feat="${esc(feat.key)}">${esc(feat.zh_name || feat.key)}</button></td>
@@ -2367,10 +2458,31 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
           <td><code>${esc(ep.full_path || ep.path)}</code></td>
           <td>${codeChip(ep.file, ep.line, ep.handler, "be")}</td>
         </tr>`).join("")}</tbody></table></div></section>` : ""}
+      ${hitsSymbol.length ? `<section class="card"><div class="card-head"><h2>${icon("code")}匹配函数与源码文件（前 40 条）</h2></div><div class="table-wrap"><table><thead><tr><th>模块</th><th>分层</th><th>源码位置</th></tr></thead><tbody>
+        ${hitsSymbol.slice(0, 40).map(item => `<tr>
+          <td><button class="tag tag-blue" style="cursor:pointer" data-open-feat="${esc(item.feat.key)}">${esc(item.feat.zh_name || item.feat.key)}</button></td>
+          <td><span class="role-badge r-${esc(item.role)}">${esc(ROLE_LABELS[item.role] || item.role)}</span></td>
+          <td>${codeChip(item.file, item.line, item.symbol, item.repo)}</td>
+        </tr>`).join("")}</tbody></table></div></section>` : ""}
       ${hitsTable.length ? `<section class="card"><div class="card-head"><h2>${icon("database")}匹配数据库表</h2></div><div class="table-wrap"><table><thead><tr><th>表名</th><th>所属模块</th><th>用途说明</th></tr></thead><tbody>
         ${hitsTable.map(t => `<tr><td><code><strong>${esc(t.name)}</strong></code></td><td>${(t.features || []).map(fk => `<button class="tag tag-blue" style="cursor:pointer;margin:1px" data-open-feat="${esc(fk)}">${esc(fk)}</button>`).join("")}</td><td>${esc(t.desc || "")}</td></tr>`).join("")}
       </tbody></table></div></section>` : ""}
     `;
+  }
+
+  function bindTableRowEvents(scope) {
+    if (!scope) return;
+    scope.querySelectorAll("[data-open-feat]").forEach(el => {
+      el.addEventListener("click", () => navigate(`feature:${el.dataset.openFeat}`, "flow"));
+    });
+    scope.querySelectorAll(".code-chip").forEach(a => {
+      a.addEventListener("click", e => {
+        if (state.ide === "copy") {
+          e.preventDefault();
+          copyText(a.dataset.copy || "", "已复制源码路径：" + (a.dataset.copy || ""));
+        }
+      });
+    });
   }
 
   function bindDynamicEvents() {
@@ -2389,23 +2501,36 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     });
     const fsInp = document.getElementById("fsFilterInput");
     if (fsInp) {
-      fsInp.addEventListener("input", e => {
-        state.fsQuery = e.target.value;
-        const pos = e.target.selectionStart;
-        renderAll();
-        const nxt = document.getElementById("fsFilterInput");
-        if (nxt) { nxt.focus(); nxt.setSelectionRange(pos, pos); }
-      });
+      let fsComposing = false;
+      const updateFsRows = () => {
+        state.fsQuery = fsInp.value;
+        const tbody = document.getElementById("fsTableBody");
+        if (tbody) {
+          tbody.innerHTML = renderFullstackRows(filteredFullstackLinks());
+          bindTableRowEvents(tbody);
+        }
+      };
+      fsInp.addEventListener("compositionstart", () => { fsComposing = true; });
+      fsInp.addEventListener("compositionend", () => { fsComposing = false; updateFsRows(); });
+      fsInp.addEventListener("input", () => { if (!fsComposing) updateFsRows(); });
     }
     const tblInp = document.getElementById("tblFilterInput");
     if (tblInp) {
-      tblInp.addEventListener("input", e => {
-        state.tableFilter = e.target.value;
-        const pos = e.target.selectionStart;
-        renderAll();
-        const nxt = document.getElementById("tblFilterInput");
-        if (nxt) { nxt.focus(); nxt.setSelectionRange(pos, pos); }
-      });
+      let tblComposing = false;
+      const updateTblRows = () => {
+        state.tableFilter = tblInp.value;
+        const rows = filteredTables();
+        const tbody = document.getElementById("tblTableBody");
+        const cnt = document.getElementById("tblCountSpan");
+        if (cnt) cnt.textContent = String(rows.length);
+        if (tbody) {
+          tbody.innerHTML = renderTableRows(rows);
+          bindTableRowEvents(tbody);
+        }
+      };
+      tblInp.addEventListener("compositionstart", () => { tblComposing = true; });
+      tblInp.addEventListener("compositionend", () => { tblComposing = false; updateTblRows(); });
+      tblInp.addEventListener("input", () => { if (!tblComposing) updateTblRows(); });
     }
     main.querySelectorAll("[data-suggest]").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -2459,8 +2584,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       a.addEventListener("click", e => {
         if (state.ide === "copy") {
           e.preventDefault();
-          navigator.clipboard?.writeText(a.dataset.copy || "");
-          showToast("已复制源码路径：" + (a.dataset.copy || ""));
+          copyText(a.dataset.copy || "", "已复制源码路径：" + (a.dataset.copy || ""));
         }
       });
     });
@@ -2500,8 +2624,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       btn.addEventListener("click", () => {
         const srcEl = document.getElementById(btn.dataset.copyMermaid + "-src");
         if (srcEl) {
-          navigator.clipboard?.writeText(srcEl.textContent || "");
-          showToast("已复制 Mermaid 源码到剪贴板");
+          copyText(srcEl.textContent || "", "已复制 Mermaid 源码到剪贴板");
         }
       });
     });
@@ -2557,11 +2680,15 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
   });
 
   const searchInput = document.getElementById("searchInput");
-  searchInput.addEventListener("input", e => {
-    state.search = e.target.value;
+  let searchComposing = false;
+  const applySearch = () => {
+    state.search = searchInput.value;
     updateSearchClear();
     renderAll();
-  });
+  };
+  searchInput.addEventListener("compositionstart", () => { searchComposing = true; });
+  searchInput.addEventListener("compositionend", () => { searchComposing = false; applySearch(); });
+  searchInput.addEventListener("input", () => { if (!searchComposing) applySearch(); });
   document.getElementById("searchClear").addEventListener("click", () => {
     state.search = "";
     searchInput.value = "";
@@ -2586,6 +2713,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     }
   });
   window.addEventListener("hashchange", () => { readHash(); renderAll(); });
+  window.addEventListener("popstate", () => { readHash(); renderAll(); });
 
   readHash();
   applyTheme();

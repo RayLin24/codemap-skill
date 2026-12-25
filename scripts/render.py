@@ -7,10 +7,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,36 @@ TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "viewer_t
 
 
 def mermaid_id(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_]", "_", name) or "root"
+    """Build a valid, collision-resistant Mermaid node identifier."""
+    raw = str(name or "")
+    cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", raw).strip("_")
+    if cleaned and cleaned[0].isdigit():
+        cleaned = f"n_{cleaned}"
+    if cleaned.lower() == "end":
+        cleaned = "end_node"
+    # When non-ASCII or punctuation was collapsed (e.g. "前端_src/api" vs "后端_src/api"),
+    # append a short deterministic hash so distinct labels never merge into one node.
+    if cleaned != raw or not cleaned:
+        digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:6]
+        return f"{cleaned}_{digest}" if cleaned else f"n_{digest}"
+    return cleaned
+
+
+def _mermaid_label(text: Any) -> str:
+    return re.sub(r"\s+", " ", str(text or "").replace('"', "'")).strip()
+
+
+def _md_cell(text: Any) -> str:
+    return re.sub(r"\r?\n+", " ", str(text or "")).replace("|", "\\|").strip()
+
+
+def _strip_tldr_prefix(key: str, value: str) -> str:
+    text = str(value or "").strip()
+    for sep in ("：", ":"):
+        prefix = f"{key}{sep}"
+        if text.startswith(prefix):
+            return text[len(prefix) :].strip()
+    return text
 
 
 def format_tree_lines(tree: dict[str, Any] | None, *, max_lines: int = 18, hide_noise: bool = True) -> list[str]:
@@ -289,8 +318,11 @@ def write_skeleton_md(view: dict[str, Any], stale_features: list[str], out_path:
     lines.append(f"- **缺少通俗精讲（`narrative/<key>.json`）：** {', '.join(f'`{k}`' for k in missing) or '全部已补齐 ✅'}")
     lines.append(f"- **代码变更待刷新：** {', '.join(f'`{k}`' for k in stale_features) or '无'}")
     lines += ["", "## 一、架构分层", "", "| 端 | 层 | 文件 | 符号 | 主要依赖 |", "|---|---|---:|---:|---|"]
-    for l in view["layers"]:
-        lines.append(f"| {l['repo_tag'] or '-'} | `{l['name']}` | {l['file_count']} | {l['symbol_count']} | {l['depends_on_str'] or '-'} |")
+    for lyr in view["layers"]:
+        lines.append(
+            f"| {_md_cell(lyr['repo_tag'] or '-')} | `{_md_cell(lyr['name'])}` | {lyr['file_count']} | "
+            f"{lyr['symbol_count']} | {_md_cell(lyr['depends_on_str'] or '-')} |"
+        )
 
     lines += ["", "## 二、业务功能与预提取调用链", ""]
     for f in view["features"]:
@@ -407,7 +439,7 @@ def write_feature_flow_md(feat: dict[str, Any], out_path: Path) -> None:
         lines += ["## 30 秒看懂", ""]
         for i, t in enumerate(tldr):
             k, v = ((t.get("k") or TLDR_KEYS[i % 3]), t.get("v", "")) if isinstance(t, dict) else (TLDR_KEYS[i % 3], t)
-            lines.append(f"- **{k}：** {v}")
+            lines.append(f"- **{k}：** {_strip_tldr_prefix(k, v)}")
         lines.append("")
     if nar.get("example"):
         lines += ["## 举个例子", "", nar["example"], ""]
@@ -429,7 +461,7 @@ def write_feature_flow_md(feat: dict[str, Any], out_path: Path) -> None:
     glossary = [g for g in (nar.get("glossary") or []) if isinstance(g, dict) and g.get("term")]
     if glossary:
         lines += ["## 术语小抄", "", "| 词 | 意思 |", "|---|---|"]
-        lines += [f"| {g['term']} | {g.get('plain', '')} |" for g in glossary]
+        lines += [f"| {_md_cell(g['term'])} | {_md_cell(g.get('plain', ''))} |" for g in glossary]
         lines.append("")
 
     steps = nar.get("key_steps") or []
@@ -440,9 +472,12 @@ def write_feature_flow_md(feat: dict[str, Any], out_path: Path) -> None:
             lines += ["```mermaid", nar["sequence_mermaid"].strip(), "```", ""]
         lines += ["| 步骤 | 所在层 | 业务动作（大白话） | 做了什么处理与判断 | 源码位置 |", "|---:|---|---|---|---|"]
         for i, st in enumerate(steps, 1):
-            loc = f"`{st.get('file', '')}:{st.get('line', '')}`" if st.get("line") else f"`{st.get('file', '')}`"
-            sym = f"`{st['symbol']}` " if st.get("symbol") else ""
-            lines.append(f"| {i} | `{st.get('layer', '')}` | **{st.get('title', '')}** | {st.get('plain_desc', '')} | {sym}{loc} |")
+            loc = f"`{_md_cell(st.get('file', ''))}:{st.get('line', '')}`" if st.get("line") else f"`{_md_cell(st.get('file', ''))}`"
+            sym = f"`{_md_cell(st['symbol'])}` " if st.get("symbol") else ""
+            lines.append(
+                f"| {i} | `{_md_cell(st.get('layer', ''))}` | **{_md_cell(st.get('title', ''))}** | "
+                f"{_md_cell(st.get('plain_desc', ''))} | {sym}{loc} |"
+            )
         lines.append("")
     if flow and nar.get("story"):
         lines += ["## 完整业务故事", "", nar["story"], ""]
@@ -456,9 +491,9 @@ def write_feature_flow_md(feat: dict[str, Any], out_path: Path) -> None:
             lines += ["| 状态值 | 含义说明 |", "|---|---|"]
             for s in sm["states"]:
                 if isinstance(s, dict):
-                    lines.append(f"| `{s.get('code', '')}` | {s.get('desc', '')} |")
+                    lines.append(f"| `{_md_cell(s.get('code', ''))}` | {_md_cell(s.get('desc', ''))} |")
                 else:
-                    lines.append(f"| `{s}` | - |")
+                    lines.append(f"| `{_md_cell(s)}` | - |")
             lines.append("")
         elif feat.get("statuses"):
             lines.append("检测到的状态值：" + "、".join(f"`{s}`" for s in feat["statuses"]))
@@ -470,14 +505,20 @@ def write_feature_flow_md(feat: dict[str, Any], out_path: Path) -> None:
         lines += ["| 数据库表 | 读/写 | 业务用途说明 |", "|---|---|---|"]
         if nar_tables:
             for t in nar_tables:
-                lines.append(f"| `{t.get('name', '')}` | `{t.get('ops', 'R/W')}` | {t.get('desc', '')} |")
+                if isinstance(t, dict):
+                    lines.append(
+                        f"| `{_md_cell(t.get('name', ''))}` | `{_md_cell(t.get('ops', 'R/W'))}` | "
+                        f"{_md_cell(t.get('desc', ''))} |"
+                    )
+                else:
+                    lines.append(f"| `{_md_cell(t)}` | `R/W` | - |")
         else:
             for t, ops in feat.get("tables", {}).items():
-                lines.append(f"| `{t}` | `{'/'.join(ops)}` | 静态 SQL/ORM 识别 |")
+                lines.append(f"| `{_md_cell(t)}` | `{'/'.join(ops)}` | 静态 SQL/ORM 识别 |")
         lines.append("")
         exts = nar.get("external_deps") or feat.get("external_services") or []
         if exts:
-            lines.append("**外部服务/能力：** " + "、".join(exts))
+            lines.append("**外部服务/能力：** " + "、".join(str(x) for x in exts))
             lines.append("")
 
     if feat.get("fe_pages") or feat.get("fullstack_links") or feat.get("be_apis"):
@@ -526,27 +567,31 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
         lines.append("")
 
     lines += ["## 二、系统架构分层", "", "| 端 | 架构层 | 文件数 | 符号数 | 主要依赖 | 分层职责（通俗说明） |", "|---|---|---:|---:|---|---|"]
-    for l in view["layers"]:
-        lines.append(f"| {l['repo_tag'] or '-'} | `{l['name']}` | {l['file_count']} | {l['symbol_count']} | {l['depends_on_str'] or '-'} | {l['desc'] or '支撑层'} |")
+    for lyr in view["layers"]:
+        lines.append(
+            f"| {_md_cell(lyr['repo_tag'] or '-')} | `{_md_cell(lyr['name'])}` | {lyr['file_count']} | "
+            f"{lyr['symbol_count']} | {_md_cell(lyr['depends_on_str'] or '-')} | {_md_cell(lyr['desc'] or '支撑层')} |"
+        )
 
     # Layer dependency Mermaid diagram (top 18 edges)
     layer_edges: list[tuple[str, str, int]] = []
-    for l in view["layers"]:
-        src = f"{l['repo_tag'] + '_' if l['repo_tag'] else ''}{l['name']}"
-        for dst_name, cnt in (l.get("depends_on") or {}).items():
-            dst = f"{l['repo_tag'] + '_' if l['repo_tag'] else ''}{dst_name}"
+    for lyr in view["layers"]:
+        src = f"{lyr['repo_tag'] + '_' if lyr['repo_tag'] else ''}{lyr['name']}"
+        for dst_name, cnt in (lyr.get("depends_on") or {}).items():
+            dst = f"{lyr['repo_tag'] + '_' if lyr['repo_tag'] else ''}{dst_name}"
             layer_edges.append((src, dst, cnt))
     layer_edges.sort(key=lambda x: -x[2])
     if layer_edges:
         lines += ["", "```mermaid", "graph LR"]
         for a, b, c in layer_edges[:18]:
-            lines.append(f'  {mermaid_id(a)}["{a}"] -->|{c}| {mermaid_id(b)}["{b}"]')
+            lines.append(f'  {mermaid_id(a)}["{_mermaid_label(a)}"] -->|{c}| {mermaid_id(b)}["{_mermaid_label(b)}"]')
         lines.append("```")
 
     lines += ["", "## 三、业务功能全景目录", "", "| 所属板块 | 业务功能 | 功能键 | 一句话说清做什么 | 入口数 | 涉及库表 | 详细调用链 |", "|---|---|---|---|---:|---:|---|"]
     for f in view["features"]:
         lines.append(
-            f"| {f['menu_group']} | **{f['zh_name']}** | `{f['key']}` | {f['one_liner']} | {f['entry_count']} | {f['table_count']} | [flows/{f['key']}.md](flows/{f['key']}.md) |"
+            f"| {_md_cell(f['menu_group'])} | **{_md_cell(f['zh_name'])}** | `{_md_cell(f['key'])}` | "
+            f"{_md_cell(f['one_liner'])} | {f['entry_count']} | {f['table_count']} | [flows/{f['key']}.md](flows/{f['key']}.md) |"
         )
 
     lines += ["", "## 四、各模块业务速览", ""]
@@ -573,8 +618,8 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
     if view["all_tables"]:
         lines += ["## 五、数据库表总览", "", "| 表名 | 关联模块 | 读/写 | 用途说明 |", "|---|---|---|---|"]
         for t in view["all_tables"][:60]:
-            fmods = "、".join(f"`{x}`" for x in t["features"])
-            lines.append(f"| `{t['name']}` | {fmods} | `{t['ops']}` | {t['desc'] or '-'} |")
+            fmods = "、".join(f"`{_md_cell(x)}`" for x in t["features"])
+            lines.append(f"| `{_md_cell(t['name'])}` | {fmods} | `{_md_cell(t['ops'])}` | {_md_cell(t['desc'] or '-')} |")
         lines.append("")
 
     findings = ov.get("findings") or view.get("smells") or []
