@@ -8,6 +8,7 @@ Subcommands:
   trace   <query>  Print Entry-to-Sink call trees & DB sinks matching a feature/URL/symbol.
   impact  <symbol> Reverse blast-radius lookup up to APIs & frontend pages.
   status  [repo]   Check graph freshness, narrative progress, and changed/stale features.
+  validate [repo]  Validate narrative/*.json schema, Mermaid headers, and cited file:line refs.
   map     [repo]   Build an xfg three-pane HTML map from codemap.json + narrative.
 """
 
@@ -49,29 +50,28 @@ def compute_stale_features(prev_data: dict[str, Any] | None, cur_data: dict[str,
     """Identify which features have source file changes since the previous codemap run."""
     if not prev_data:
         return []
-    stale: set[str] = set()
 
-    def check_one(prev_r: dict[str, Any], cur_r: dict[str, Any]) -> None:
+    def changed_features_for(prev_r: dict[str, Any], cur_r: dict[str, Any]) -> set[str]:
+        found: set[str] = set()
         prev_commit = (prev_r.get("git") or {}).get("full_commit") or (prev_r.get("git") or {}).get("commit") or ""
         changed = git_changed_files_since(Path(cur_r["repo"]), prev_commit)
         f2f = cur_r.get("file_to_feature") or {}
         for cf in changed:
             fk = f2f.get(cf)
             if fk:
-                stale.add(fk)
+                found.add(fk)
+        return found
 
     if prev_data.get("mode") == "fullstack" and cur_data.get("mode") == "fullstack":
-        check_one(prev_data["backend"], cur_data["backend"])
-        check_one(prev_data["frontend"], cur_data["frontend"])
-        # Map fe_key -> unified_key
-        fe_to_u = {u.get("fe_key"): uk for uk, u in cur_data["unified_features"].items() if u.get("fe_key")}
-        mapped = set()
-        for s in stale:
-            mapped.add(fe_to_u.get(s, s))
+        be_stale = changed_features_for(prev_data["backend"], cur_data["backend"])
+        fe_stale = changed_features_for(prev_data["frontend"], cur_data["frontend"])
+        mapped: set[str] = set()
+        for uk, u in (cur_data.get("unified_features") or {}).items():
+            if u.get("be_key") in be_stale or u.get("fe_key") in fe_stale:
+                mapped.add(uk)
         return sorted(mapped)
     elif prev_data.get("mode") != "fullstack" and cur_data.get("mode") != "fullstack":
-        check_one(prev_data, cur_data)
-        return sorted(stale)
+        return sorted(changed_features_for(prev_data, cur_data))
     return []
 
 
@@ -216,6 +216,65 @@ def cmd_map(args: argparse.Namespace) -> None:
     )
 
 
+def match_trace_features(features: dict[str, dict[str, Any]], query: str) -> list[tuple[str, dict[str, Any]]]:
+    """Match features by key, hints, method+URL (path/full_path), pages, handlers, links, or DB tables."""
+    q = " ".join((query or "").strip().lower().split())
+    if not q:
+        return []
+
+    ranked: list[tuple[int, str, dict[str, Any]]] = []
+    for k, f in features.items():
+        if q == k.lower():
+            ranked.append((0, k, f))
+            continue
+
+        tokens: list[str] = [k]
+        tokens.extend(str(x) for x in (f.get("name_hints") or []))
+        tokens.extend(str(x) for x in (f.get("menu_groups") or []))
+        tokens.extend(str(t) for t in (f.get("tables") or {}).keys())
+
+        for pg in f.get("fe_pages") or []:
+            tokens.extend([pg.get("path", ""), pg.get("title", ""), pg.get("file", "")])
+
+        for lk in f.get("fullstack_links") or []:
+            m = lk.get("method", "")
+            bp = lk.get("be_path", "")
+            fu = lk.get("fe_url", "")
+            tokens.extend([
+                bp,
+                fu,
+                f"{m} {bp}".strip(),
+                f"{m} {fu}".strip(),
+                lk.get("be_handler", ""),
+                lk.get("fe_handler", ""),
+                lk.get("be_file", ""),
+                lk.get("fe_file", ""),
+            ])
+
+        for ch in f.get("be_apis") or f.get("call_chains") or []:
+            m = ch.get("method", "")
+            p = ch.get("path", "")
+            fp = ch.get("full_path", "")
+            tokens.extend([
+                p,
+                fp,
+                f"{m} {fp}".strip(),
+                f"{m} {p}".strip(),
+                ch.get("handler", ""),
+                ch.get("summary", ""),
+                ch.get("title", ""),
+                ch.get("file", ""),
+            ])
+
+        hay = "\n".join(" ".join(str(t).lower().split()) for t in tokens if t)
+        if q in hay:
+            priority = 1 if (q in k.lower() or any(q in str(h).lower() for h in (f.get("name_hints") or []))) else 2
+            ranked.append((priority, k, f))
+
+    ranked.sort(key=lambda item: item[0])
+    return [(k, f) for _, k, f in ranked]
+
+
 def cmd_trace(args: argparse.Namespace) -> None:
     repo = Path(args.repo).resolve()
     out_dir = resolve_out_dir(repo, args.out, args.outside)
@@ -223,17 +282,9 @@ def cmd_trace(args: argparse.Namespace) -> None:
     if not cm_path.exists():
         raise SystemExit(f"codemap.json not found under {out_dir}; run `analyze` first")
     data = json.loads(cm_path.read_text(encoding="utf-8"))
-    q = args.query.lower()
 
     features = data["unified_features"] if data.get("mode") == "fullstack" else data["features"]
-    matched = []
-    for k, f in features.items():
-        hay = json.dumps(
-            [k, f.get("name_hints", []), [c.get("path") for c in f.get("be_apis", f.get("call_chains", []))]],
-            ensure_ascii=False,
-        ).lower()
-        if q == k.lower() or q in hay:
-            matched.append((k, f))
+    matched = match_trace_features(features, args.query)
 
     if not matched:
         print(f"No feature or endpoint matched '{args.query}'. Available features: {', '.join(features.keys())}")
@@ -283,12 +334,14 @@ def cmd_impact(args: argparse.Namespace) -> None:
     else:
         graph_dirs.append(("repo", Path(data["graph_dir"])))
 
+    total_seeds = 0
     for label, gdir in graph_dirs:
         if not (gdir / "graph.json").exists():
             continue
         res = query_impact(gdir, args.symbol, data, depth=args.depth)
         if res["seed_count"] == 0:
             continue
+        total_seeds += res["seed_count"]
         print(f"=== IMPACT [{label}] query={res['query']} (matched {res['seed_count']} seeds) ===")
         for s in res["seeds"]:
             print(f"  Seed: {s['symbol']} ({s['file']}:{s['line']})")
@@ -306,8 +359,13 @@ def cmd_impact(args: argparse.Namespace) -> None:
             print(f"    - [d={sy['depth']} {sy['relation']}] {sy['symbol']} ({sy['file']}:{sy['line']})")
         print()
 
+    if total_seeds == 0:
+        print(f"No symbol or file matched '{args.symbol}'. Try a function/class name or 'file.py::symbol'.")
+
 
 def cmd_status(args: argparse.Namespace) -> None:
+    from validator import inspect_narrative_files
+
     repo = Path(args.repo).resolve()
     out_dir = resolve_out_dir(repo, args.out, args.outside)
     cm_path = out_dir / "codemap.json"
@@ -319,10 +377,40 @@ def cmd_status(args: argparse.Namespace) -> None:
     feats = list((data["unified_features"] if data.get("mode") == "fullstack" else data["features"]).keys())
     stale = compute_stale_features(data, data)
     missing = [k for k in feats if k not in nars]
+    health = inspect_narrative_files(out_dir, feats)
     print(f"MODE: {data.get('mode', 'single')}  GENERATED: {data.get('generated_at')}")
     print(f"OVERVIEW: {'yes' if ov else 'missing'}  NARRATIVES: {len(feats) - len(missing)}/{len(feats)}")
     print(f"MISSING ({len(missing)}): {', '.join(missing) or 'none'}")
     print(f"STALE_SINCE_LAST_RUN ({len(stale)}): {', '.join(stale) or 'none'}")
+    if health["invalid"]:
+        print(f"INVALID_NARRATIVES ({len(health['invalid'])}): {', '.join(health['invalid'])}")
+    if health["orphans"]:
+        print(f"ORPHAN_NARRATIVES ({len(health['orphans'])}): {', '.join(health['orphans'])}")
+
+
+def cmd_validate(args: argparse.Namespace) -> None:
+    from validator import validate_codemap
+
+    repo = Path(args.repo).resolve()
+    out_dir = resolve_out_dir(repo, args.out, args.outside)
+    cm_path = out_dir / "codemap.json"
+    if not cm_path.exists():
+        raise SystemExit(f"codemap.json not found under {out_dir}; run `analyze` first")
+    data = json.loads(cm_path.read_text(encoding="utf-8"))
+    report = validate_codemap(out_dir, data)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        status = "OK" if report["ok"] else "FAILED"
+        print(
+            f"VALIDATE {status}  files={report['checked_files']} "
+            f"errors={report['error_count']} warnings={report['warning_count']}"
+        )
+        for item in report["issues"]:
+            tag = "ERROR" if item["level"] == "error" else "WARN "
+            print(f"  [{tag}] {item['file']} ({item['field']}): {item['message']}")
+    if report["error_count"] > 0 or (args.strict and report["warning_count"] > 0):
+        raise SystemExit(1)
 
 
 def cmd_register_ide(args: argparse.Namespace) -> None:
@@ -398,6 +486,14 @@ def main() -> None:
     p_st.add_argument("--out")
     p_st.add_argument("--outside", action="store_true")
     p_st.set_defaults(func=cmd_status)
+
+    p_val = sub.add_parser("validate", help="Validate narrative/*.json schema and verify cited file:line refs")
+    p_val.add_argument("repo", nargs="?", default=".")
+    p_val.add_argument("--out")
+    p_val.add_argument("--outside", action="store_true")
+    p_val.add_argument("--strict", action="store_true", help="Exit non-zero on warnings as well as errors")
+    p_val.add_argument("--json", action="store_true", help="Emit validation report as JSON")
+    p_val.set_defaults(func=cmd_validate)
 
     p_reg = sub.add_parser("register-ide", help="Register HKCU pycharm://, webstorm://, idea:// URI handlers on Windows")
     p_reg.add_argument("--uninstall", action="store_true", help="Remove registered URI handlers")

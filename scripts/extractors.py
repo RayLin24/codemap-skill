@@ -490,7 +490,8 @@ def _extract_python_ast_routes(
 
     # 1. Discover APIRouter(...) variables: router_var -> (prefix, tags)
     routers: dict[str, tuple[str, list[str]]] = {}
-    default_prefix, default_tags = "", []
+    default_prefix = ""
+    default_tags: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
             fn = node.value.func
@@ -711,7 +712,7 @@ def extract_repo_metadata(
             stmt_id = st_m.group(2)
             sql_body = re.sub(r"<[^>]+>", " ", st_m.group(3))
             tbls = extract_sql_tables(sql_body, strict_sql_context=False)
-            for tbl, ops in tbls.items():
+            for tbl in tbls:
                 op = "R" if stmt_kind == "select" else "W"
                 xml_tables_by_ns[ns][tbl].add(op)
                 xml_tables_by_ns[simple_ns][tbl].add(op)
@@ -832,8 +833,8 @@ def extract_repo_metadata(
         if suffix in (".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte"):
             consts = dict(CONST_STR.findall(text))
 
-            def resolve_tpl(url: str) -> str:
-                return TEMPLATE_VAR.sub(lambda v: consts.get(v.group(1), v.group(0)), url)
+            def resolve_tpl(url: str, table: dict[str, str] = consts) -> str:
+                return TEMPLATE_VAR.sub(lambda v: table.get(v.group(1), v.group(0)), url)
 
             seen_call_pos: set[int] = set()
             for m in FRONT_CALL.finditer(text):

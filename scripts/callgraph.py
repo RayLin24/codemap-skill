@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter, defaultdict, deque
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -115,6 +116,7 @@ def run_cmd(cmd: list[str], env: dict[str, str] | None = None) -> str:
 def ensure_git_exclude(repo: Path, pattern: str = ".codemap/") -> bool:
     """Safely add pattern to .git/info/exclude without touching .gitignore."""
     git_dir = repo / ".git"
+    entry_pattern = pattern
     if git_dir.is_file():
         # git worktree: `.git` file contains `gitdir: <path>`
         try:
@@ -123,6 +125,32 @@ def ensure_git_exclude(repo: Path, pattern: str = ".codemap/") -> bool:
                 git_dir = (repo / content.split(":", 1)[1].strip()).resolve()
         except OSError:
             return False
+    elif not git_dir.is_dir():
+        # Monorepo subdirectory: resolve enclosing git repository's gitdir and relative prefix.
+        try:
+            top_res = _git(repo, "rev-parse", "--show-toplevel")
+            gd_res = _git(repo, "rev-parse", "--git-common-dir")
+        except OSError:
+            return False
+        if top_res.returncode != 0 or gd_res.returncode != 0:
+            return False
+        top_str = top_res.stdout.strip()
+        gd_str = gd_res.stdout.strip()
+        if not top_str or not gd_str:
+            return False
+        gd_path = Path(gd_str)
+        git_dir = gd_path if gd_path.is_absolute() else (repo / gd_path).resolve()
+        top_path = Path(top_str).resolve()
+        resolved_repo = repo.resolve()
+        if resolved_repo != top_path:
+            try:
+                rel_prefix = resolved_repo.relative_to(top_path).as_posix().strip("/")
+            except ValueError:
+                rel_prefix = ""
+        else:
+            rel_prefix = ""
+        if rel_prefix and rel_prefix != "." and not pattern.startswith("/"):
+            entry_pattern = f"/{rel_prefix}/{pattern}"
     if not git_dir.is_dir():
         return False
     info_dir = git_dir / "info"
@@ -132,11 +160,11 @@ def ensure_git_exclude(repo: Path, pattern: str = ".codemap/") -> bool:
     if exclude_file.exists():
         existing = exclude_file.read_text(encoding="utf-8", errors="replace")
     lines = [ln.strip() for ln in existing.splitlines()]
-    if pattern in lines or pattern.rstrip("/") in lines:
+    if entry_pattern in lines or entry_pattern.rstrip("/") in lines or pattern in lines or pattern.rstrip("/") in lines:
         return False
     prefix = "" if (not existing or existing.endswith("\n")) else "\n"
     with exclude_file.open("a", encoding="utf-8") as fh:
-        fh.write(f"{prefix}# codemap local artifacts (auto-managed)\n{pattern}\n")
+        fh.write(f"{prefix}# codemap local artifacts (auto-managed)\n{entry_pattern}\n")
     return True
 
 
@@ -395,21 +423,45 @@ def git_changed_files_since(repo: Path, prev_commit: str) -> list[str]:
     ``prev_commit`` is resolved to a commit SHA first. A ref that does not
     resolve contributes no historical diff (working tree status is still
     included) and is never forwarded to ``git diff``.
+
+    Paths are normalized relative to ``repo`` even when ``repo`` is a
+    subdirectory of an enclosing monorepo git checkout.
     """
     changed: set[str] = set()
     try:
+        rel_prefix = ""
+        top_res = _git(repo, "rev-parse", "--show-toplevel")
+        if top_res.returncode == 0 and top_res.stdout.strip():
+            top = Path(top_res.stdout.strip()).resolve()
+            resolved_repo = repo.resolve()
+            if resolved_repo != top:
+                try:
+                    rel_prefix = resolved_repo.relative_to(top).as_posix().strip("/")
+                except ValueError:
+                    rel_prefix = ""
+
+        def to_repo_rel(raw_path: str) -> str:
+            norm = raw_path.strip().replace("\\", "/").lstrip("./")
+            if not norm:
+                return ""
+            if not rel_prefix:
+                return norm
+            head = rel_prefix + "/"
+            return norm[len(head) :] if norm.startswith(head) else ""
+
         if prev_commit:
             sha = resolve_commit(repo, prev_commit)
             if sha:
                 r1 = _git(repo, "diff", "--name-only", sha, "HEAD")
                 if r1.returncode == 0:
-                    changed.update(
-                        ln.strip().replace("\\", "/") for ln in r1.stdout.splitlines() if ln.strip()
-                    )
+                    for ln in r1.stdout.splitlines():
+                        rel = to_repo_rel(ln)
+                        if rel:
+                            changed.add(rel)
         r2 = _git(repo, "status", "--porcelain", "--untracked-files=all")
         if r2.returncode == 0:
             for ln in r2.stdout.splitlines():
-                path = _porcelain_path(ln)
+                path = to_repo_rel(_porcelain_path(ln))
                 if path:
                     changed.add(path)
     except OSError:
@@ -815,7 +867,7 @@ def analyze_single_repo(
         walk(tree)
         return tbls, exts
 
-    def group_stats(key_of: dict[str, str | None]) -> dict[str, Any]:
+    def group_stats(key_of: Mapping[str, str | None]) -> dict[str, Any]:
         groups: dict[str, dict[str, Any]] = defaultdict(
             lambda: {"files": set(), "symbols": [], "deps": Counter(), "used_by": Counter(), "external": Counter()}
         )
@@ -855,8 +907,8 @@ def analyze_single_repo(
             g_exts: set[str] = set()
             g_statuses: set[str] = set()
             for f in g["files"]:
-                for t, ops in file_tables.get(f, {}).items():
-                    g_tables[t].update(ops)
+                for tbl_name, ops in file_tables.get(f, {}).items():
+                    g_tables[tbl_name].update(ops)
                 g_exts.update(file_externals.get(f, []))
                 g_statuses.update(file_statuses.get(f, []))
 
@@ -877,14 +929,14 @@ def analyze_single_repo(
                 "used_by": dict(g["used_by"].most_common(10)),
                 "external_libs": [k for k, _ in g["external"].most_common(6)],
                 "external_services": sorted(g_exts),
-                "tables": {t: sorted(ops) for t, ops in sorted(g_tables.items())},
+                "tables": {tbl_name: sorted(ops) for tbl_name, ops in sorted(g_tables.items())},
                 "statuses": sorted(g_statuses)[:20],
                 "files": sorted(g["files"]),
             }
         return result
 
     feature_stats = group_stats(file_feature)
-    for key, stats in feature_stats.items():
+    for _key, stats in feature_stats.items():
         by_layer: dict[str, list[str]] = defaultdict(list)
         for f in stats["files"]:
             by_layer[file_layer[f]].append(f)
@@ -903,8 +955,8 @@ def analyze_single_repo(
         for ep in api_entries[:25]:
             handler = ep.get("handler") or ""
             ep_file = ep["file"]
-            nid = symbol_lookup.get((ep_file, handler)) if handler else None
-            tree = trace_call_tree(nid, max_depth=5, max_nodes=28) if nid else None
+            ep_nid = symbol_lookup.get((ep_file, handler)) if handler else None
+            tree = trace_call_tree(ep_nid, max_depth=5, max_nodes=28) if ep_nid else None
             chain_tbls, chain_exts = collect_tree_sinks(tree) if tree else ({}, set())
             call_chains.append(
                 {
@@ -1308,9 +1360,24 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
     if codemap_data.get("mode") == "fullstack":
         check_repo_data(codemap_data["backend"])
         check_repo_data(codemap_data["frontend"])
-        api_paths = {normalize_url_template(a["path"]) for a in impacted_apis}
+        api_pairs = {
+            ((a.get("method") or "").upper(), normalize_url_template(a.get("path", "")))
+            for a in impacted_apis
+        }
+        seen_pages: set[tuple[str, str, str]] = {
+            (p.get("feature", ""), p.get("path", ""), p.get("file", "")) for p in impacted_pages
+        }
         for lk in codemap_data.get("matched_links", []):
-            if lk["norm_path"] in api_paths:
+            lk_method = (lk.get("method") or "").upper()
+            lk_path = lk.get("norm_path") or ""
+            if any(
+                p == lk_path and (not m or m == "ANY" or not lk_method or lk_method == "ANY" or m == lk_method)
+                for m, p in api_pairs
+            ):
+                sig = (lk.get("fe_feature", ""), lk.get("fe_url", ""), lk.get("fe_file", ""))
+                if sig in seen_pages:
+                    continue
+                seen_pages.add(sig)
                 impacted_pages.append(
                     {
                         "feature": lk["fe_feature"],
