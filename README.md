@@ -26,10 +26,11 @@ codemap/
 ├── THIRD_PARTY_NOTICES.md    # 第三方依赖与图标署名说明
 ├── manifest.json             # 技能清单与兼容边界描述
 ├── scripts/
-│   ├── codemap.py            # CLI 入口：analyze / render / trace / impact / status / register-ide
+│   ├── codemap.py            # CLI 入口：analyze / render / trace / impact / status / validate / map / register-ide
 │   ├── callgraph.py          # 幽灵边清洗、模块切分、调用树提取与全栈关联
 │   ├── extractors.py         # Python / Java / Vue / React / SQL 路由与表读写规则提取
 │   ├── render.py             # MODULES.skeleton.md / MODULES.md / flows/*.md / codemap.html 编译
+│   ├── validator.py          # narrative/*.json 结构与源码行号防幻觉校验
 │   ├── xfg_map.py            # 从 codemap.json / narrative / git diff 生成三栏图 JSON
 │   └── open_jetbrains.py     # Windows 独立版 JetBrains IDE URI 协议注册与拉起辅助
 ├── templates/
@@ -38,7 +39,11 @@ codemap/
 ├── examples/
 │   └── toy-fullstack/        # 虚构玩具示例（用于演示与验证）
 └── tests/
-    └── smoke_test.py         # 基于玩具示例的端到端冒烟测试
+    ├── run_all.py            # 统一测试与清单完整性校验入口（支持 --fast）
+    ├── security_boundaries_test.py # 路径穿越 / XSS / Git Ref / IDE URI 安全边界测试
+    ├── improvements_test.py  # Monorepo 变更检测、CLI 查询、校验器与渲染回归测试
+    ├── smoke_test.py         # 基于玩具示例的端到端冒烟测试
+    └── xfg_map_test.py       # 三栏图 S1–S5 与上游校验器端到端测试
 ```
 
 ---
@@ -87,7 +92,10 @@ python scripts/codemap.py impact "<符号名 或 文件::符号>" --repo /path/t
 # 5. 查看精讲覆盖度与变更过期状态
 python scripts/codemap.py status /path/to/your-repo
 
-# 6. 三栏代码地图（附加产物，不替换 codemap.html）
+# 6. 校验 narrative/*.json 结构与源码文件/行号真实性（可加 --strict / --json）
+python scripts/codemap.py validate /path/to/your-repo
+
+# 7. 三栏代码地图（附加产物，不替换 codemap.html）
 #    默认 S5。需要 Node。HTML 与 vendor/mermaid.min.js 放在一起才能离线打开。
 python scripts/codemap.py render /path/to/your-repo --map
 python scripts/codemap.py map /path/to/your-repo --scenario s1 --feature leave
@@ -105,27 +113,29 @@ python scripts/codemap.py map /path/to/your-repo --scenario s4 --baseline origin
   - TypeScript / JavaScript / Vue / React：嵌套路由表、axios/fetch 路径插值还原
 - **静态分析边界**：动态反射、运行时事件总线、高度封装的动态 SQL 或跨服务 RPC 调用无法仅凭静态 AST 完全识别，需在精讲阶段人工/Agent 读源码核实。
 - **跨平台边界**：
-  - `analyze` / `render` / `trace` / `impact` / `status` 支持 Windows / macOS / Linux。
+  - `analyze` / `render` / `trace` / `impact` / `status` / `validate` 支持 Windows / macOS / Linux。
   - `codemap.html` 为单文件离线网页，不依赖外部 CDN，支持本地浏览器打开。
   - `register-ide` 子命令（`scripts/open_jetbrains.py` 注册 `pycharm://`、`webstorm://`、`idea://`）仅适用于 Windows（依赖 `winreg` 写 `HKCU` 注册表）；macOS/Linux 可直接使用 `Cursor` / `VS Code` URI 或由 JetBrains Toolbox 接管协议。
 
 ---
 
-## 示例与最小验证
+## 示例与验证
 
-本仓库自带一套**完全虚构的玩具全栈示例**（[`examples/toy-fullstack/`](examples/toy-fullstack/README.md)，迷你请假审批系统），以及自动化冒烟测试脚本 [`tests/smoke_test.py`](tests/smoke_test.py)：
-
-```bash
-python tests/smoke_test.py
-```
-
-测试会在临时目录中初始化本地 Git 仓库，依次验证 `analyze`（含 `uvx graphifyy[sql]==0.9.102` 真实 AST 扫描与全栈配对）、`.git/info/exclude` 零污染、`render` 编译、`trace`、`impact`、`status` 与 `--skip-graphify` 重聚合。
-
-三栏图另有 [`tests/xfg_map_test.py`](tests/xfg_map_test.py)（需要 Node）。它用同一套请假示例生成 S1–S5，并跑上游 `validate-map.js`。
+本仓库自带一套**完全虚构的玩具全栈示例**（[`examples/toy-fullstack/`](examples/toy-fullstack/README.md)，迷你请假审批系统），以及统一测试入口 [`tests/run_all.py`](tests/run_all.py)：
 
 ```bash
-python tests/xfg_map_test.py
+# 运行全部检查（清单与语法检查 + 全部单元测试 + smoke_test + xfg_map_test）
+python tests/run_all.py
+
+# 无 uvx 环境仅跑快速单元测试与安全边界测试
+python tests/run_all.py --fast
 ```
+
+也可以单独运行各个专项测试脚本：
+
+- [`tests/smoke_test.py`](tests/smoke_test.py)：真实 `uvx graphifyy` 扫描、`.git/info/exclude` 零污染、`render`、`trace`、`impact`、`status` 与 `--skip-graphify`。
+- [`tests/xfg_map_test.py`](tests/xfg_map_test.py)：三栏图 S1–S5 与手写 JSON 校验（需 Node + `uvx`）。
+- [`tests/security_boundaries_test.py`](tests/security_boundaries_test.py) 与 [`tests/improvements_test.py`](tests/improvements_test.py)：无需 `uvx` 的安全边界与功能回归单元测试。
 
 ---
 

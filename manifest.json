@@ -19,6 +19,7 @@
     "scripts/callgraph.py",
     "scripts/extractors.py",
     "scripts/render.py",
+    "scripts/validator.py",
     "scripts/xfg_map.py",
     "scripts/open_jetbrains.py",
     "templates/viewer_template.html",

@@ -91,7 +91,7 @@ python "<skill-dir>/scripts/codemap.py" render "<仓库路径>"
 ```
 
 自查 4 项：
-1. 运行 `python "<skill-dir>/scripts/codemap.py" status "<仓库路径>"`，确认 `MISSING (0)` 且 `OVERVIEW: yes`；
+1. 运行 `python "<skill-dir>/scripts/codemap.py" validate "<仓库路径>"` 与 `status "<仓库路径>"`，确认 0 错误、`MISSING (0)` 且 `OVERVIEW: yes`（确保没有损坏 JSON、孤儿精讲或越界行号）；
 2. 确认 `.codemap/codemap.html`、`.codemap/MODULES.md` 及 `.codemap/flows/*.md` 均已生成；
 3. 检查仓库 `git status --short` 与运行前完全一致（验证 `.git/info/exclude` 生效、零污染 Git）；
 4. 向用户简洁汇报：

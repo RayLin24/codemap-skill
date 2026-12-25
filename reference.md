@@ -28,6 +28,9 @@ python "<skill-dir>/scripts/codemap.py" impact "<符号名 或 文件::符号>" 
 
 # 5. 检查图谱覆盖度与 Git 变更过期模块
 python "<skill-dir>/scripts/codemap.py" status "<仓库路径>"
+
+# 6. 校验 narrative/*.json 结构与源码文件/行号真实性（--strict 将警告视为失败）
+python "<skill-dir>/scripts/codemap.py" validate "<仓库路径>" [--strict] [--json]
 ```
 
 ## Narrative JSON Schema
