@@ -57,10 +57,15 @@
     ]
   },
   "supported_stacks": [
-    "Python (FastAPI / Flask / Django urlpatterns + include_router + Annotated Depends + SQLAlchemy / Django ORM)",
-    "Java / Kotlin (Spring Boot multi-module & multi-path/method arrays + JAX-RS + MyBatis / JPA)",
-    "TypeScript / JavaScript / Vue / React / Svelte / Next.js / NestJS / Express / Fastify / Hono (nested/JSX/createBrowserRouter + axios/fetch/$fetch/ky + Prisma / Drizzle / Mongoose / TypeORM / SQL)",
-    "Go (Gin / Echo / Fiber / Chi / net/http + r.Group + GORM)"
+    "Python (FastAPI / Flask / Django / Litestar / DRF / Tornado + SQLAlchemy / Django ORM / SQLModel / Tortoise / Peewee + Celery / APScheduler / Strawberry GraphQL + Alembic)",
+    "Java / Kotlin (Spring Boot multi-module & @Scheduled/@KafkaListener/@RabbitListener/@QueryMapping + JAX-RS + MyBatis / JPA)",
+    "TypeScript / JavaScript / Vue / React / Svelte / Next.js / Nuxt / SvelteKit / NestJS / Express / Fastify / Hono (file-based & JSX/object routers + axios/fetch/$fetch/ky/tRPC + NestJS @Cron/@Query/BullMQ + Prisma schema / Drizzle / Mongoose / TypeORM / SQL DDL)",
+    "Go (Gin / Echo / Fiber / Chi / net/http + r.Group + GORM + robfig/cron / asynq)",
+    "Rust (Axum / Actix-web / Rocket + Diesel / SeaORM)",
+    "Ruby (Rails routes.rb & ActiveRecord)",
+    "PHP (Laravel / Symfony attributes & Eloquent)",
+    "C# / .NET (ASP.NET Core / Minimal API & Entity Framework Core)",
+    "GraphQL SDL (.graphql / .gql) & SQL DDL (.sql / Alembic migrations)"
   ],
   "platform_support": {
     "cli_commands": [
@@ -68,8 +73,8 @@
       "macOS",
       "Linux"
     ],
-    "viewer_html": "Any modern browser (zero external CDN requests; offline single-file HTML with keyboard shortcuts, dependency SVG, Markdown export, and print/PDF layout)",
-    "register_ide": "Windows HKCU registry registration for pycharm://, webstorm://, idea://, goland:// (winreg); Linux XDG .desktop generator via open_jetbrains.py --print-desktop <scheme>; executable discovery supports Windows, macOS, and Linux"
+    "viewer_html": "Any modern browser (zero external CDN requests; offline single-file HTML with Ctrl+K Command Palette, Health Score gauge, interactive Layer & Feature dependency SVGs, SVG zoom/download, favorites pinning, unmatched route audit, compact density toggle, Markdown export, and print/PDF layout)",
+    "register_ide": "Windows HKCU registry registration for pycharm://, webstorm://, idea://, goland://, rider://, rustrover://, phpstorm://, rubymine:// (winreg); Linux XDG .desktop generator & scheme inspection via open_jetbrains.py --print-desktop / --list-schemes / --check and codemap register-ide --list"
   },
   "license": "Apache-2.0"
 }

@@ -21,7 +21,8 @@ description: >-
 - **单源双交付**：所有 AI 撰写的中文精讲落盘为 `.codemap/narrative/_overview.json` 与 `.codemap/narrative/<feature_key>.json`（每个模块独立文件，天然支持并行子 Agent 无冲突写入与断点续写），最后通过 `render` 命令一键同步编译出：
   1. `.codemap/MODULES.md`（全局导航手册）
   2. `.codemap/flows/<feature_key>.md`（每个业务模块的完整图文拆解）
-  3. `.codemap/codemap.html`（单文件离线交互式产品说明书，支持搜索中文/接口/表名、快捷键 `/` `?` `[` `]` `1`–`5`、待刷新/草稿筛选、总览依赖 SVG、离线导出 Markdown，右上角切换 `Cursor / VS Code / IDEA / PyCharm / WebStorm / GoLand` 点击任意步骤直达源码行）
+  3. `.codemap/codemap.html`（单文件离线交互式产品说明书，支持 `Ctrl+K` 命令面板、架构健康度仪表盘、层级/模块依赖 SVG 与缩放下载、模块收藏、未匹配路由审计、紧凑密度切换、离线导出 Markdown，右上角切换 `Cursor / VS Code / IDEA / PyCharm / WebStorm / GoLand / Rider / RustRover / PhpStorm / RubyMine` 点击任意步骤直达源码行）
+  4. 可选 `.codemap/CODEMAP_BUNDLE.md`（`render --bundle`）及 `export` 多格式产物（OpenAPI 3.0.3 / DOT / Mermaid / CSV / SARIF 2.1.0）
 
 ---
 
@@ -32,7 +33,7 @@ description: >-
 | **① 全景摸底（默认）** | `/codemap`、「帮我梳理这个项目的代码图谱和调用链」 | 走「全景建图与全模块精讲流程」 |
 | **② 单模块/单接口深潜（trace）** | 「理清请假审批模块的业务逻辑和代码流程」「追踪 `POST /api/v1/leaves` 链路」 | 走「单点深潜流程」 |
 | **③ 变更影响面反查（impact）** | 「改 `leave_service.py::approve_leave` 会影响哪些接口和页面？」 | 走「影响面反查流程」 |
-| **④ 代码更新后增量同步（sync）** | 「更新代码图谱」「同步一下 codemap」 | 跑 `analyze` 查看 `stale_features`，**只重读并更新变动的模块 JSON**，再 `render` |
+| **④ 代码更新后增量同步（sync）** | 「更新代码图谱」「同步一下 codemap」 | 跑 `analyze` + `diff` 查看 `stale_features` 与架构变动，**只重读并更新变动的模块 JSON**，再 `render` |
 | **⑤ 三栏代码地图（附加）** | 「出一张三栏全景图」「跟着流程走讲这个模块」「这次迭代改了什么」 | 在 `analyze` / `render` 之后跑 `map`，或 `render --map`。不替换 `codemap.html` |
 
 ---
@@ -48,16 +49,17 @@ python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"
 ```
 
 - 依赖 `uvx`（用于零安装拉起固定版本 `graphifyy[sql]==0.9.102`，纯本地离线 AST，不消耗 LLM API）；首次在陌生环境运行前可先执行 `python "<skill-dir>/scripts/codemap.py" doctor "<仓库路径>"` 检查依赖、资源与目标仓库图谱状态。
+- 如项目需要固定排除目录、自定义前端代理前缀、别名合并或默认 IDE，可用 `init` 生成 `.codemap.json`（也支持 `.codemap.toml`），`analyze`/`render`/`doctor` 会自动读取或通过 `--config` 指定。
 - 常用参数见 [reference.md](reference.md)：`--single`（强制单仓）、`--frontend <dir> --backend <dir>`（手动配对）、`--skip-graphify`（跳过 AST 重扫仅重聚合）、`--force`（强制全量重扫）、`--outside`（改存到仓库外 `<父目录>/.codemap/<仓库名>`）。
-- 建图后可用 `list` / `search <关键词>` / `stats` 快速检索模块、符号、接口与库表覆盖情况；需要清理可再生缓存（不删 `narrative/`）时可用 `clean [--dry-run]`。
+- 建图后可用 `list` / `tables` / `endpoints [--unmatched]` / `diff` / `search <关键词>` / `stats` 快速检索模块、符号、接口、异步任务、GraphQL、库表与健康度评分；需要清理可再生缓存（不删 `narrative/`）时可用 `clean [--dry-run]`。
 - 脚本运行结束后会打印 `missing_narratives`（尚未写通俗精讲的模块）与 `stale_features`（自上次运行后源码发生改动的模块，渲染后会在 `MODULES.md` 与 `codemap.html` 中高亮「待刷新」）。
 - 如需为待写模块预填真实 `file` / `line` / `symbol` / `tables` 及起始 Mermaid 骨架，可先运行 `python "<skill-dir>/scripts/codemap.py" scaffold "<仓库路径>"`（生成带 `"_draft": true` 的草稿，不会覆盖已有精讲；写完业务正文后记得删掉 `"_draft"` 字段）。
 
 ### 第 2 步：读静态事实骨架，规划并行分批精讲
 
 阅读 `<repo>/.codemap/MODULES.skeleton.md`，核对：
-- 系统分层、源码规模、识别出的所有业务功能键（`feature_key`）；
-- 每个功能已自动提取好的：**前端页面入口、前后端匹配接口、Entry-to-Sink 多跳调用树、识别到的数据库表与外部能力、状态常量**。
+- 系统分层、源码规模、架构健康度评分与识别出的所有业务功能键（`feature_key`）；
+- 每个功能已自动提取好的：**前端页面入口、前后端匹配接口、异步任务、GraphQL 入口、Entry-to-Sink 多跳调用树、识别到的数据库表与外部能力、状态常量**，以及未匹配前后端路由审计清单。
 
 > **写作铁律（防编造 + 说人话）**：
 > 1. **只写读过的源码事实**：文件、行号、函数名、接口路径、表名、数字（超时、重试次数、保留天数）必须来自静态骨架或你实际读过的源码，禁止猜想。
@@ -74,7 +76,7 @@ python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"
 ### 第 3 步：并行派发子 Agent，为每个模块写 `narrative/<key>.json`
 
 - **小项目（待写模块 ≤ 5 个）**：主 Agent 逐个精读关键源码并写入 `.codemap/narrative/<key>.json` 和 `_overview.json`。
-- **中大项目（待写模块 > 5 个）**：**必须使用子 Agent 并行分批处理**（每批 3～5 个模块，互不冲突，因为每个模块各自写独立的 `.codemap/narrative/<key>.json` 文件！）。
+- **中大项目（待写模块 > 5 个）**：**必须使用子 Agent 并行分批处理**（每批 3～5 个模块，互不冲突，因为每个模块各自写独立的 `.codemap/narrative/<key>.json` 文件！）。可直接运行 `python "<skill-dir>/scripts/codemap.py" prompt "<仓库路径>" --missing-only --batch-size 4 --json` 自动生成带源码路径、调用链锚点与写作规范的分批子 Agent 任务包。
 - 给每个子 Agent 清晰下发：
   - `codemap.json` 或 `trace <key>` 输出的调用树路径；
   - 前后端仓库根目录绝对路径；
@@ -86,19 +88,19 @@ python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"
 
 ### 第 4 步：编译全套交付物并自检
 
-全部 `narrative/*.json` 落盘后，运行渲染器一键同步生成 Markdown 与交互式网页看板：
+全部 `narrative/*.json` 落盘后，运行渲染器一键同步生成 Markdown 与交互式网页看板（加 `--bundle` 可额外生成单文件 `CODEMAP_BUNDLE.md`）：
 
 ```bash
 python "<skill-dir>/scripts/codemap.py" render "<仓库路径>"
 ```
 
 自查 4 项：
-1. 运行 `python "<skill-dir>/scripts/codemap.py" check "<仓库路径>" --strict`（等价于组合 `status` + `validate --strict`），确认 0 错误、0 警告、`MISSING (0)`、无残留 `DRAFT_NARRATIVES` 且 `OVERVIEW: yes`（确保没有损坏 JSON、孤儿精讲、越界行号或符号错位）；
+1. 运行 `python "<skill-dir>/scripts/codemap.py" check "<仓库路径>" --strict`（等价于组合 `status` + `validate --strict`），确认 0 错误、0 警告、高 `quality_score`、`MISSING (0)`、无残留 `DRAFT_NARRATIVES` 且 `OVERVIEW: yes`（确保没有损坏 JSON、孤儿精讲、越界行号或符号错位）；
 2. 确认 `.codemap/codemap.html`、`.codemap/MODULES.md` 及 `.codemap/flows/*.md` 均已生成；
 3. 检查仓库 `git status --short` 与运行前完全一致（验证 `.git/info/exclude` 生效、零污染 Git）；
 4. 向用户简洁汇报：
    - 交互看板 `.codemap/codemap.html` 与总览文档 `.codemap/MODULES.md` 的可点击链接；
-   - 覆盖了多少模块、打通了多少前后端全栈链路、识别了多少张核心表、清洗了多少幽灵误连边；
+   - 架构健康度评分、覆盖模块数、打通的前后端全栈链路数、识别的核心表与清洗的幽灵误连边；
    - 3～5 条最值得关注的架构与代码体检发现。
 
 ---

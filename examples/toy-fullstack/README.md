@@ -11,31 +11,41 @@
 ## 快速演练（从仓库根目录执行）
 
 ```bash
-# 0. 查看 CLI 版本与本机/目标仓库体检
+# 0. 查看 CLI 版本、本机/目标仓库体检与项目配置预览
 python3 scripts/codemap.py --version
 python3 scripts/codemap.py doctor examples/toy-fullstack/leave-demo-api
+python3 scripts/codemap.py init examples/toy-fullstack/leave-demo-api --show
 
 # 1. 自动配对前后端仓库，建图并提取全栈调用链
 python3 scripts/codemap.py analyze examples/toy-fullstack/leave-demo-api
 
-# 2. 查看模块清单、检索符号/表名与架构统计
+# 2. 查看模块、库表、接口、未匹配路由、架构健康度与快照对比
 python3 scripts/codemap.py list examples/toy-fullstack/leave-demo-api
+python3 scripts/codemap.py tables examples/toy-fullstack/leave-demo-api
+python3 scripts/codemap.py endpoints examples/toy-fullstack/leave-demo-api
 python3 scripts/codemap.py search leave_requests --repo examples/toy-fullstack/leave-demo-api
 python3 scripts/codemap.py stats examples/toy-fullstack/leave-demo-api
+python3 scripts/codemap.py diff examples/toy-fullstack/leave-demo-api
 
-# 3. 追踪调用链（支持 --limit / --max-lines / --tables-only / --json）与影响面分析
+# 3. 导出 OpenAPI / Mermaid / SARIF 与 AI 子 Agent 精讲提示词包
+python3 scripts/codemap.py export examples/toy-fullstack/leave-demo-api --format openapi
+python3 scripts/codemap.py export examples/toy-fullstack/leave-demo-api --format mermaid --scope layers
+python3 scripts/codemap.py prompt examples/toy-fullstack/leave-demo-api --missing-only --json
+
+# 4. 追踪调用链与影响面分析
 python3 scripts/codemap.py trace leave --repo examples/toy-fullstack/leave-demo-api --tables-only
 python3 scripts/codemap.py impact approve_leave --repo examples/toy-fullstack/leave-demo-api --depth 4
 
-# 4. 生成草稿骨架，或直接复制范例精讲 JSON 并执行严格体检
+# 5. 生成草稿骨架，或直接复制范例精讲 JSON 并执行严格体检
 python3 scripts/codemap.py scaffold examples/toy-fullstack/leave-demo-api
 cp examples/toy-fullstack/sample-narratives/*.json examples/toy-fullstack/leave-demo-api/.codemap/narrative/
 python3 scripts/codemap.py check examples/toy-fullstack/leave-demo-api --strict
 
-# 5. 编译 MODULES.md、flows/*.md、codemap.html，以及可选三栏图（支持 --json）
-python3 scripts/codemap.py render examples/toy-fullstack/leave-demo-api
+# 6. 编译 MODULES.md、flows/*.md、CODEMAP_BUNDLE.md、codemap.html，检查本地预览并生成三栏图
+python3 scripts/codemap.py render examples/toy-fullstack/leave-demo-api --bundle
+python3 scripts/codemap.py serve examples/toy-fullstack/leave-demo-api --check
 python3 scripts/codemap.py map examples/toy-fullstack/leave-demo-api --scenario s5 --force --json
 
-# 6. 预览并清理可再生构建产物（始终保留 narrative/*.json）
+# 7. 预览并清理可再生构建产物（始终保留 narrative/*.json）
 python3 scripts/codemap.py clean examples/toy-fullstack/leave-demo-api --dry-run
 ```
