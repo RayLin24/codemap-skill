@@ -308,16 +308,20 @@ def cmd_render(args: argparse.Namespace) -> None:
     if proj_cfg.get("default_ide") and (explicit_cfg or not codemap_data.get("default_ide")):
         codemap_data["default_ide"] = proj_cfg["default_ide"]
 
-    view = render_all(codemap_data, out_dir, stale_features=codemap_data.get("stale_features", []))
+    want_bundle = bool(getattr(args, "bundle", False))
+    view = render_all(
+        codemap_data,
+        out_dir,
+        stale_features=codemap_data.get("stale_features", []),
+        write_bundle=want_bundle,
+    )
     done_cnt = sum(1 for f in view["features"] if f["has_narrative"])
     print(f"RENDERED  narratives={done_cnt}/{len(view['features'])}")
     print(f"  {out_dir / 'MODULES.md'}")
     print(f"  {out_dir / 'codemap.html'}")
     print(f"  {out_dir / 'flows'} ({len(view['features'])} files)")
-    if getattr(args, "bundle", False):
-        bundle_path = out_dir / "CODEMAP_BUNDLE.md"
-        bundle_path.write_text(export_markdown_bundle(out_dir), encoding="utf-8")
-        print(f"  {bundle_path}")
+    if want_bundle:
+        print(f"  {out_dir / 'CODEMAP_BUNDLE.md'}")
     if args.map:
         cmd_map_from(repo, out_dir, scenario=args.scenario, feature=args.feature, baseline=args.baseline, current=args.current, force=True)
 

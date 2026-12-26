@@ -121,13 +121,53 @@ def _sorted_dep_map(deps: dict[str, Any] | None) -> dict[str, Any]:
     return dict(sorted(deps.items(), key=lambda kv: (-int(kv[1]) if isinstance(kv[1], (int, float)) else 0, str(kv[0]))))
 
 
+def _sort_entries(entries: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    return sorted(
+        list(entries or []),
+        key=lambda e: (
+            str(e.get("method") or ""),
+            str(e.get("full_path") or e.get("path") or ""),
+            str(e.get("file") or ""),
+            int(e.get("line") or 0),
+        ),
+    )
+
+
+def _normalize_coupling(
+    raw: dict[str, Any] | None,
+    *,
+    depends_on: dict[str, Any],
+    used_by: dict[str, Any],
+    endpoint_count: int,
+    job_count: int,
+    graphql_count: int,
+) -> dict[str, Any]:
+    c = raw or {}
+    fan_in = int(c.get("fan_in", len(used_by)))
+    fan_out = int(c.get("fan_out", len(depends_on)))
+    inst = float(c["instability"]) if "instability" in c else (round(fan_out / (fan_in + fan_out), 3) if (fan_in + fan_out) > 0 else 0.0)
+    return {
+        "fan_in": fan_in,
+        "fan_out": fan_out,
+        "instability": round(inst, 3),
+        "max_call_depth": int(c.get("max_call_depth", 0)),
+        "endpoint_count": int(c.get("endpoint_count", endpoint_count)),
+        "job_count": int(c.get("job_count", job_count)),
+        "graphql_count": int(c.get("graphql_count", graphql_count)),
+    }
+
+
 def _collect_unified_view(
     codemap_data: dict[str, Any],
     overview: dict[str, Any],
     narratives: dict[str, dict[str, Any]],
     stale_features: list[str] | None = None,
+    *,
+    prev_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Normalize both single-repo and fullstack codemap_data into one uniform view model."""
+    """Normalize both single-repo and fullstack codemap_data into one uniform view model (#61, #68, #70)."""
+    from callgraph import compute_health_score
+
     is_fs = codemap_data.get("mode") == "fullstack"
     layer_descs: dict[str, str] = overview.get("layer_descriptions") or {}
     stale_set = set(stale_features or [])
@@ -137,6 +177,19 @@ def _collect_unified_view(
     features_list: list[dict[str, Any]] = []
     all_tables_map: dict[str, dict[str, Any]] = {}
     draft_features: set[str] = set()
+    total_jobs = 0
+    total_graphql = 0
+
+    health_score = codemap_data.get("health_score") or compute_health_score(codemap_data)
+    default_ide = str(codemap_data.get("default_ide") or "")
+    unmatched_fe_calls = sorted(
+        list(codemap_data.get("unmatched_fe_calls") or []),
+        key=lambda x: (str(x.get("method") or ""), str(x.get("url") or ""), str(x.get("file") or ""), int(x.get("line") or 0)),
+    )
+    unmatched_be_apis = sorted(
+        list(codemap_data.get("unmatched_be_apis") or []),
+        key=lambda x: (str(x.get("feature") or ""), str(x.get("method") or ""), str(x.get("path") or ""), str(x.get("file") or "")),
+    )
 
     if is_fs:
         fe = codemap_data["frontend"]
@@ -171,9 +224,24 @@ def _collect_unified_view(
                 draft_features.add(fkey)
             zh_name = nar.get("zh_name") or (u["name_hints"][0] if u.get("name_hints") else fkey)
             mgroup = nar.get("menu_group") or (u["menu_groups"][0] if u.get("menu_groups") else ("后端独立服务" if not u.get("fe_pages") else "业务功能模块"))
-            entry_cnt = len(u.get("fe_pages", [])) + len(u.get("be_apis", []))
+            be_apis = u.get("be_apis", [])
+            be_jobs = _sort_entries(u.get("be_jobs"))
+            be_graphql = _sort_entries(u.get("be_graphql"))
+            total_jobs += len(be_jobs)
+            total_graphql += len(be_graphql)
+            entry_cnt = len(u.get("fe_pages", [])) + len(be_apis) + len(be_jobs) + len(be_graphql)
             fe_cnt = len(u.get("fe_files", []))
             be_cnt = len(u.get("be_files", []))
+            depends_sorted = _sorted_dep_map(u.get("depends_on"))
+            used_by_sorted = _sorted_dep_map(u.get("used_by"))
+            coupling = _normalize_coupling(
+                u.get("coupling"),
+                depends_on=depends_sorted,
+                used_by=used_by_sorted,
+                endpoint_count=len(be_apis),
+                job_count=len(be_jobs),
+                graphql_count=len(be_graphql),
+            )
 
             # Merge table catalog
             nar_tbl_desc = {t["name"]: t.get("desc", "") for t in (nar.get("tables") or []) if isinstance(t, dict) and t.get("name")}
@@ -207,15 +275,18 @@ def _collect_unified_view(
                     "matched_count": len(u.get("fullstack_links", [])),
                     "table_count": len(merged_tbl_names),
                     "fe_pages": u.get("fe_pages", []),
-                    "be_apis": u.get("be_apis", []),
+                    "be_apis": be_apis,
+                    "be_jobs": be_jobs,
+                    "be_graphql": be_graphql,
                     "fullstack_links": u.get("fullstack_links", []),
                     "fe_files": u.get("fe_files", []),
                     "be_files": u.get("be_files", []),
                     "tables": dict(sorted((u.get("tables") or {}).items())),
                     "external_services": sorted(set(str(x) for x in (u.get("external_services") or []))),
                     "statuses": sorted(set(str(x) for x in (u.get("statuses") or []))),
-                    "depends_on": _sorted_dep_map(u.get("depends_on")),
-                    "used_by": _sorted_dep_map(u.get("used_by")),
+                    "depends_on": depends_sorted,
+                    "used_by": used_by_sorted,
+                    "coupling": coupling,
                 }
             )
 
@@ -228,11 +299,15 @@ def _collect_unified_view(
             "draft_features": len(draft_features),
             "code_files": fe["totals"]["code_files"] + be["totals"]["code_files"],
             "matched_routes": codemap_data["matched_route_count"],
-            "unmatched_fe_calls": int(codemap_data.get("unmatched_fe_calls_count", 0)),
-            "unmatched_be_apis": int(codemap_data.get("unmatched_be_apis_count", 0)),
+            "unmatched_fe_calls": int(codemap_data.get("unmatched_fe_calls_count", len(unmatched_fe_calls))),
+            "unmatched_be_apis": int(codemap_data.get("unmatched_be_apis_count", len(unmatched_be_apis))),
+            "jobs": total_jobs,
+            "graphql": total_graphql,
             "tables": len(all_tables_map),
             "pruned_ghosts": fe["totals"]["pruned_ghost_edges"] + be["totals"]["pruned_ghost_edges"],
             "stale_features": len(stale_set),
+            "health_score": int(health_score.get("score", 100)),
+            "health_grade": str(health_score.get("grade", "A")),
         }
         matched_links = codemap_data.get("matched_links", [])
         repo_role = "fullstack"
@@ -269,8 +344,23 @@ def _collect_unified_view(
                 draft_features.add(fkey)
             zh_name = nar.get("zh_name") or (fstat["name_hints"][0] if fstat.get("name_hints") else fkey)
             mgroup = nar.get("menu_group") or (fstat["menu_groups"][0] if fstat.get("menu_groups") else "业务功能模块")
-            fe_pages = [c for c in fstat.get("call_chains", []) if c["kind"] == "page"]
-            be_apis = [c for c in fstat.get("call_chains", []) if c["kind"] == "api"]
+            fe_pages = [c for c in fstat.get("call_chains", []) if c.get("kind") == "page"]
+            be_apis = [c for c in fstat.get("call_chains", []) if c.get("kind") == "api"]
+            be_jobs = _sort_entries(fstat.get("be_jobs") or [c for c in fstat.get("call_chains", []) if c.get("kind") == "job"])
+            be_graphql = _sort_entries(fstat.get("be_graphql") or [c for c in fstat.get("call_chains", []) if c.get("kind") == "graphql"])
+            total_jobs += len(be_jobs)
+            total_graphql += len(be_graphql)
+            entry_cnt = len(fe_pages) + len(be_apis) + len(be_jobs) + len(be_graphql)
+            depends_sorted = _sorted_dep_map(fstat.get("depends_on"))
+            used_by_sorted = _sorted_dep_map(fstat.get("used_by"))
+            coupling = _normalize_coupling(
+                fstat.get("coupling"),
+                depends_on=depends_sorted,
+                used_by=used_by_sorted,
+                endpoint_count=len(be_apis),
+                job_count=len(be_jobs),
+                graphql_count=len(be_graphql),
+            )
             nar_tbl_desc = {t["name"]: t.get("desc", "") for t in (nar.get("tables") or []) if isinstance(t, dict) and t.get("name")}
             nar_tbl_ops = {t["name"]: t.get("ops", "R/W") for t in (nar.get("tables") or []) if isinstance(t, dict) and t.get("name")}
             merged_tbl_names = sorted(set(fstat.get("tables", {}).keys()) | set(nar_tbl_desc.keys()))
@@ -292,25 +382,28 @@ def _collect_unified_view(
                     "be_key": fkey if repo_role != "frontend" else None,
                     "zh_name": zh_name,
                     "menu_group": mgroup,
-                    "one_liner": nar.get("one_liner") or f"共 {fstat['file_count']} 个代码文件，{len(fe_pages) + len(be_apis)} 个业务入口。",
+                    "one_liner": nar.get("one_liner") or f"共 {fstat['file_count']} 个代码文件，{entry_cnt} 个业务入口。",
                     "has_narrative": bool(nar),
                     "is_draft": is_draft,
                     "is_stale": fkey in stale_set,
                     "narrative": nar,
                     "file_count": fstat["file_count"],
-                    "entry_count": len(fe_pages) + len(be_apis),
+                    "entry_count": entry_cnt,
                     "matched_count": 0,
                     "table_count": len(merged_tbl_names),
                     "fe_pages": fe_pages,
                     "be_apis": be_apis,
+                    "be_jobs": be_jobs,
+                    "be_graphql": be_graphql,
                     "fullstack_links": [],
                     "fe_files": fstat["files"] if repo_role == "frontend" else [],
                     "be_files": fstat["files"] if repo_role != "frontend" else [],
                     "tables": dict(sorted((fstat.get("tables") or {}).items())),
                     "external_services": sorted(set(str(x) for x in (fstat.get("external_services") or []))),
                     "statuses": sorted(set(str(x) for x in (fstat.get("statuses") or []))),
-                    "depends_on": _sorted_dep_map(fstat.get("depends_on")),
-                    "used_by": _sorted_dep_map(fstat.get("used_by")),
+                    "depends_on": depends_sorted,
+                    "used_by": used_by_sorted,
+                    "coupling": coupling,
                 }
             )
 
@@ -325,9 +418,13 @@ def _collect_unified_view(
             "matched_routes": 0,
             "unmatched_fe_calls": 0,
             "unmatched_be_apis": 0,
+            "jobs": total_jobs,
+            "graphql": total_graphql,
             "tables": len(all_tables_map),
             "pruned_ghosts": rdata["totals"]["pruned_ghost_edges"],
             "stale_features": len(stale_set),
+            "health_score": int(health_score.get("score", 100)),
+            "health_grade": str(health_score.get("grade", "A")),
         }
 
     features_list.sort(
@@ -343,6 +440,12 @@ def _collect_unified_view(
         for k, v in sorted(all_tables_map.items())
     ]
 
+    diff_summary: dict[str, Any] | None = None
+    if isinstance(prev_data, dict):
+        from export import compute_codemap_diff
+
+        diff_summary = compute_codemap_diff(prev_data, codemap_data)
+
     return {
         "mode": "fullstack" if is_fs else "single",
         "repo_role": repo_role,
@@ -352,6 +455,9 @@ def _collect_unified_view(
         "primary_repo": primary_repo,
         "fe_repo": fe_repo,
         "be_repo": be_repo,
+        "default_ide": default_ide,
+        "health_score": health_score,
+        "diff_summary": diff_summary,
         "overview": overview,
         "metrics": metrics,
         "stale_features": sorted(stale_set),
@@ -359,6 +465,8 @@ def _collect_unified_view(
         "layers": layers_list,
         "features": features_list,
         "matched_links": matched_links,
+        "unmatched_fe_calls": unmatched_fe_calls,
+        "unmatched_be_apis": unmatched_be_apis,
         "all_tables": all_tables,
         "smells": smells,
     }
@@ -386,14 +494,62 @@ def render_feature_deps_mermaid(view: dict[str, Any], *, max_edges: int = 24) ->
     return "\n".join(lines)
 
 
+def render_layer_deps_mermaid(view: dict[str, Any], *, max_edges: int = 18) -> str:
+    """Build a deterministic `graph LR` Mermaid diagram for architecture layer dependencies (#66)."""
+    layer_edges: list[tuple[str, str, int]] = []
+    for lyr in view.get("layers") or []:
+        prefix = f"{lyr['repo_tag']}_" if lyr.get("repo_tag") else ""
+        src = f"{prefix}{lyr['name']}"
+        for dst_name, cnt in (lyr.get("depends_on") or {}).items():
+            dst = f"{prefix}{dst_name}"
+            if dst != src:
+                weight = int(cnt) if isinstance(cnt, (int, float)) else 1
+                layer_edges.append((src, dst, weight))
+    if not layer_edges:
+        return ""
+    layer_edges.sort(key=lambda x: (-x[2], x[0], x[1]))
+    lines = ["graph LR"]
+    for a, b, c in layer_edges[:max_edges]:
+        lines.append(f'  {mermaid_id(a)}["{_mermaid_label(a)}"] -->|{c}| {mermaid_id(b)}["{_mermaid_label(b)}"]')
+    return "\n".join(lines)
+
+
+def render_tables_mermaid(view: dict[str, Any], *, max_edges: int = 28) -> str:
+    """Build a deterministic `graph LR` Mermaid diagram linking modules to shared/key DB tables (#67)."""
+    tables = view.get("all_tables") or []
+    if not tables:
+        return ""
+    shared = [t for t in tables if len(t.get("features") or []) >= 2]
+    chosen = shared if shared else (tables if len(tables) <= 12 else [])
+    if not chosen:
+        return ""
+    feat_labels = {f["key"]: f.get("zh_name") or f["key"] for f in (view.get("features") or [])}
+    lines = ["graph LR"]
+    emitted = 0
+    for tbl in sorted(chosen, key=lambda t: (-len(t.get("features") or []), str(t.get("name") or ""))):
+        tname = str(tbl.get("name") or "")
+        tid = mermaid_id(f"tbl_{tname}")
+        ops = _mermaid_label(tbl.get("ops") or "R/W")
+        for fk in sorted(tbl.get("features") or []):
+            if emitted >= max_edges:
+                break
+            flbl = _mermaid_label(f"{feat_labels.get(fk, fk)} ({fk})")
+            lines.append(f'  {mermaid_id(fk)}["{flbl}"] -->|"{ops}"| {tid}[("{_mermaid_label(tname)}")]')
+            emitted += 1
+        if emitted >= max_edges:
+            break
+    return "\n".join(lines) if emitted > 0 else ""
+
+
 def write_skeleton_md(view: dict[str, Any], stale_features: list[str], out_path: Path) -> None:
-    """Write MODULES.skeleton.md containing factual call trees & status for Agent authoring."""
+    """Write MODULES.skeleton.md containing factual call trees, jobs/GraphQL & unmatched audit (#64, #65)."""
     m = view["metrics"]
+    hs = view.get("health_score") or {"score": m.get("health_score", 100), "grade": m.get("health_grade", "A")}
     lines = [
         f"# {view['title']} — 静态事实骨架",
         "",
-        f"> 生成：{view['generated_at']} · {view['git_label']}",
-        f"> 统计：业务功能 {m['features']} · 源码文件 {m['code_files']} · 全栈打通链路 {m['matched_routes']} · 数据库表 {m['tables']} · 已剪幽灵边 {m['pruned_ghosts']}",
+        f"> 生成：{view['generated_at']} · {view['git_label']} · 架构健康分：{hs['score']}/100（{hs['grade']} 级）",
+        f"> 统计：业务功能 {m['features']} · 源码文件 {m['code_files']} · 全栈打通链路 {m['matched_routes']} · 异步任务 {m.get('jobs', 0)} · GraphQL {m.get('graphql', 0)} · 数据库表 {m['tables']} · 已剪幽灵边 {m['pruned_ghosts']}",
         "",
         "## 待补齐 / 已过期模块清单",
         "",
@@ -451,7 +607,43 @@ def write_skeleton_md(view: dict[str, Any], stale_features: list[str], out_path:
                 lines.append(f"  - {_md_code(ep['method'] + ' ' + ep['full_path'])} ({_md_code(str(ep['file']) + ':' + str(ep['line']))})")
                 for tl in format_tree_lines(ep.get("tree"), max_lines=8):
                     lines.append(f"    {tl}")
+        if f.get("be_jobs"):
+            lines.append("- **后台异步/定时任务：**")
+            for job in f["be_jobs"][:4]:
+                jpath = job.get("full_path") or job.get("path") or job.get("handler") or ""
+                lines.append(f"  - {_md_code(str(job.get('method', 'JOB')) + ' ' + str(jpath))} ({_md_code(str(job.get('file', '')) + ':' + str(job.get('line', 0)))})")
+                for tl in format_tree_lines(job.get("tree"), max_lines=6):
+                    lines.append(f"    {tl}")
+        if f.get("be_graphql"):
+            lines.append("- **GraphQL 查询/变更：**")
+            for gql in f["be_graphql"][:4]:
+                gpath = gql.get("full_path") or gql.get("path") or gql.get("handler") or ""
+                lines.append(f"  - {_md_code(str(gql.get('method', 'GQL')) + ' ' + str(gpath))} ({_md_code(str(gql.get('file', '')) + ':' + str(gql.get('line', 0)))})")
+                for tl in format_tree_lines(gql.get("tree"), max_lines=6):
+                    lines.append(f"    {tl}")
         lines.append("")
+
+    unm_fe = view.get("unmatched_fe_calls") or []
+    unm_be = view.get("unmatched_be_apis") or []
+    if unm_fe or unm_be:
+        lines += ["## 三、未匹配前后端路由审计", ""]
+        if unm_fe:
+            lines += ["### 未匹配前端调用", "", "| 方法 | 前端请求 URL | 来源位置 |", "|---|---|---|"]
+            for x in unm_fe[:30]:
+                lines.append(
+                    f"| {_md_code(_md_cell(x.get('method', '')))} | {_md_code(_md_cell(x.get('url', '')))} | "
+                    f"{_md_code(_md_cell(str(x.get('file', '')) + ':' + str(x.get('line', 0))))} |"
+                )
+            lines.append("")
+        if unm_be:
+            lines += ["### 未匹配后端接口", "", "| 模块 | 方法 | 后端路径 | 来源位置 |", "|---|---|---|---|"]
+            for x in unm_be[:30]:
+                lines.append(
+                    f"| {_md_code(_md_cell(x.get('feature', '')))} | {_md_code(_md_cell(x.get('method', '')))} | "
+                    f"{_md_code(_md_cell(x.get('path', '')))} | "
+                    f"{_md_code(_md_cell(str(x.get('file', '')) + ':' + str(x.get('line', 0))))} |"
+                )
+            lines.append("")
 
     out_path.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
 
@@ -657,7 +849,14 @@ def write_feature_flow_md(
             lines.append(f"- **被以下模块调用：** {_fmt_dep_links(used_by)}")
         lines.append("")
 
-    if feat.get("fe_pages") or feat.get("fullstack_links") or feat.get("be_apis"):
+    has_entries = bool(
+        feat.get("fe_pages")
+        or feat.get("fullstack_links")
+        or feat.get("be_apis")
+        or feat.get("be_jobs")
+        or feat.get("be_graphql")
+    )
+    if has_entries:
         lines += ["## 入口清单与静态调用树", ""]
         if feat.get("fe_pages"):
             lines.append("### 前端页面入口")
@@ -687,6 +886,30 @@ def write_feature_flow_md(
             if len(all_apis) > 15:
                 lines.append(f"\n> 注：共 {len(all_apis)} 条，此处展示前 15 条。")
             lines.append("")
+        if feat.get("be_jobs"):
+            all_jobs = feat["be_jobs"]
+            lines.append("### 后台异步/定时任务")
+            for job in all_jobs[:15]:
+                jpath = job.get("full_path") or job.get("path") or job.get("handler") or ""
+                lines.append(
+                    f"- **{_md_code(str(job.get('method', 'JOB')) + ' ' + str(jpath))}** "
+                    f"({_md_code(str(job.get('file', '')) + ':' + str(job.get('line', 0)))})"
+                )
+                for tl in format_tree_lines(job.get("tree"), max_lines=10):
+                    lines.append(f"  {tl}")
+            lines.append("")
+        if feat.get("be_graphql"):
+            all_gql = feat["be_graphql"]
+            lines.append("### GraphQL 查询/变更入口")
+            for gql in all_gql[:15]:
+                gpath = gql.get("full_path") or gql.get("path") or gql.get("handler") or ""
+                lines.append(
+                    f"- **{_md_code(str(gql.get('method', 'GQL')) + ' ' + str(gpath))}** "
+                    f"({_md_code(str(gql.get('file', '')) + ':' + str(gql.get('line', 0)))})"
+                )
+                for tl in format_tree_lines(gql.get("tree"), max_lines=10):
+                    lines.append(f"  {tl}")
+            lines.append("")
 
     nav_parts: list[str] = []
     if prev_feat:
@@ -701,17 +924,23 @@ def write_feature_flow_md(
 
 
 def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
-    """Compile beginner-friendly master MODULES.md."""
+    """Compile beginner-friendly master MODULES.md (#62, #63, #64, #66, #67)."""
     ov = view.get("overview") or {}
     m = view["metrics"]
+    hs = view.get("health_score") or {"score": m.get("health_score", 100), "grade": m.get("health_grade", "A")}
     stale_list = view.get("stale_features") or []
     draft_list = view.get("draft_features") or []
     findings = ov.get("findings") or view.get("smells") or []
+    extra_entries = ""
+    if m.get("jobs", 0):
+        extra_entries += f" · 异步任务 **{m['jobs']}** 个"
+    if m.get("graphql", 0):
+        extra_entries += f" · GraphQL **{m['graphql']}** 个"
     lines = [
         f"# {view['title']} — 全局模块地图与调用链导读",
         "",
-        f"> 生成时间：{view['generated_at']} · {view['git_label']} · 交互看板：`codemap.html`（浏览器直接打开）",
-        f"> 规模：业务功能 **{m['features']}** 个（精讲完成 **{m.get('narrated_features', 0)}/{m['features']} · {m.get('narrative_pct', 0)}%**） · 源码文件 **{m['code_files']}** 个 · 全栈打通链路 **{m['matched_routes']}** 条 · 识别库表 **{m['tables']}** 张 · 已过滤误连幽灵边 **{m['pruned_ghosts']}** 条",
+        f"> 生成时间：{view['generated_at']} · {view['git_label']} · 架构健康分：**{hs['score']}/100（{hs['grade']} 级）** · 交互看板：`codemap.html`（浏览器直接打开）",
+        f"> 规模：业务功能 **{m['features']}** 个（精讲完成 **{m.get('narrated_features', 0)}/{m['features']} · {m.get('narrative_pct', 0)}%**） · 源码文件 **{m['code_files']}** 个 · 全栈打通链路 **{m['matched_routes']}** 条{extra_entries} · 识别库表 **{m['tables']}** 张 · 已过滤误连幽灵边 **{m['pruned_ghosts']}** 条",
     ]
     if stale_list:
         lines.append(
@@ -753,19 +982,9 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
             f"{lyr['symbol_count']} | {_md_cell(lyr['depends_on_str'] or '-')} | {_md_cell(lyr['desc'] or '支撑层')} |"
         )
 
-    # Layer dependency Mermaid diagram (top 18 edges)
-    layer_edges: list[tuple[str, str, int]] = []
-    for lyr in view["layers"]:
-        src = f"{lyr['repo_tag'] + '_' if lyr['repo_tag'] else ''}{lyr['name']}"
-        for dst_name, cnt in (lyr.get("depends_on") or {}).items():
-            dst = f"{lyr['repo_tag'] + '_' if lyr['repo_tag'] else ''}{dst_name}"
-            layer_edges.append((src, dst, cnt))
-    layer_edges.sort(key=lambda x: (-x[2], x[0], x[1]))
-    if layer_edges:
-        lines += ["", "```mermaid", "graph LR"]
-        for a, b, c in layer_edges[:18]:
-            lines.append(f'  {mermaid_id(a)}["{_mermaid_label(a)}"] -->|{c}| {mermaid_id(b)}["{_mermaid_label(b)}"]')
-        lines.append("```")
+    layer_deps_mmd = render_layer_deps_mermaid(view)
+    if layer_deps_mmd:
+        lines += ["", "```mermaid", layer_deps_mmd, "```"]
 
     lines += ["", "## 三、业务功能全景目录", ""]
     if not view["features"]:
@@ -783,9 +1002,49 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
                 f"{_md_cell(f['one_liner'])} | {f['entry_count']} | {f['table_count']} | [flows/{f['key']}.md](flows/{f['key']}.md) |"
             )
 
+        # Architectural Coupling & Complexity table (#63)
+        lines += [
+            "",
+            "### 模块耦合度与调用深度",
+            "",
+            "| 业务模块 | Fan-in（被依赖） | Fan-out（依赖下游） | 不稳定度 (I) | 最大调用深度 | 入口数 |",
+            "|---|---:|---:|---:|---:|---:|",
+        ]
+        for f in view["features"]:
+            c = f.get("coupling") or {}
+            lines.append(
+                f"| **{_md_cell(f['zh_name'])}** ({_md_code(_md_cell(f['key']))}) | "
+                f"{int(c.get('fan_in', 0))} | {int(c.get('fan_out', 0))} | "
+                f"{float(c.get('instability', 0.0)):.2f} | {int(c.get('max_call_depth', 0))} | {f['entry_count']} |"
+            )
+
     feat_deps_mmd = render_feature_deps_mermaid(view)
     if feat_deps_mmd:
         lines += ["", "### 业务模块依赖图", "", "```mermaid", feat_deps_mmd, "```"]
+
+    # Async Jobs & GraphQL overview summary (#64)
+    all_jobs_rows = [(f["key"], f["zh_name"], j) for f in view["features"] for j in (f.get("be_jobs") or [])]
+    all_gql_rows = [(f["key"], f["zh_name"], g) for f in view["features"] for g in (f.get("be_graphql") or [])]
+    if all_jobs_rows or all_gql_rows:
+        lines += ["", "### 后台任务与 GraphQL 入口总览", ""]
+        if all_jobs_rows:
+            lines += ["| 模块 | 类型 | 任务/队列标识 | 源码位置 |", "|---|---|---|---|"]
+            for fk, zname, job in all_jobs_rows[:25]:
+                jpath = job.get("full_path") or job.get("path") or job.get("handler") or ""
+                lines.append(
+                    f"| {_md_cell(zname)} ({_md_code(fk)}) | {_md_code(_md_cell(job.get('method', 'JOB')))} | "
+                    f"{_md_code(_md_cell(jpath))} | {_md_code(_md_cell(str(job.get('file', '')) + ':' + str(job.get('line', 0))))} |"
+                )
+            lines.append("")
+        if all_gql_rows:
+            lines += ["| 模块 | 操作类型 | GraphQL 名称 | 源码位置 |", "|---|---|---|---|"]
+            for fk, zname, gql in all_gql_rows[:25]:
+                gpath = gql.get("full_path") or gql.get("path") or gql.get("handler") or ""
+                lines.append(
+                    f"| {_md_cell(zname)} ({_md_code(fk)}) | {_md_code(_md_cell(gql.get('method', 'GQL')))} | "
+                    f"{_md_code(_md_cell(gpath))} | {_md_code(_md_cell(str(gql.get('file', '')) + ':' + str(gql.get('line', 0))))} |"
+                )
+            lines.append("")
 
     lines += ["", "## 四、各模块业务速览", ""]
     if not view["features"]:
@@ -819,6 +1078,9 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
             lines.append(f"| {_md_code(_md_cell(t['name']))} | {fmods} | {_md_code(_md_cell(t['ops']))} | {_md_cell(t['desc'] or '-')} |")
         if len(view["all_tables"]) > 60:
             lines.append(f"\n> 注：共 {len(view['all_tables'])} 条，此处展示前 60 条。")
+        tables_mmd = render_tables_mermaid(view)
+        if tables_mmd:
+            lines += ["", "### 模块与共享库表关系图", "", "```mermaid", tables_mmd, "```"]
         lines.append("")
 
     if findings:
@@ -879,11 +1141,36 @@ def write_viewer_html(view: dict[str, Any], out_path: Path) -> None:
     out_path.write_text(rendered, encoding="utf-8")
 
 
-def render_all(codemap_data: dict[str, Any], out_dir: Path, stale_features: list[str] | None = None) -> dict[str, Any]:
-    """Compile skeleton, MODULES.md, flows/*.md, and interactive codemap.html."""
+def render_all(
+    codemap_data: dict[str, Any],
+    out_dir: Path,
+    stale_features: list[str] | None = None,
+    *,
+    prev_data: dict[str, Any] | None = None,
+    write_bundle: bool = False,
+) -> dict[str, Any]:
+    """Compile skeleton, MODULES.md, flows/*.md, interactive codemap.html, and optional CODEMAP_BUNDLE.md (#69)."""
     overview, narratives = load_narratives(out_dir)
     stale_list = stale_features or []
-    view = _collect_unified_view(codemap_data, overview, narratives, stale_features=stale_list)
+
+    resolved_prev = prev_data
+    if resolved_prev is None:
+        prev_file = out_dir / "codemap.prev.json"
+        if prev_file.is_file():
+            try:
+                parsed = json.loads(prev_file.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    resolved_prev = parsed
+            except (OSError, json.JSONDecodeError):
+                resolved_prev = None
+
+    view = _collect_unified_view(
+        codemap_data,
+        overview,
+        narratives,
+        stale_features=stale_list,
+        prev_data=resolved_prev,
+    )
 
     write_skeleton_md(view, stale_list, out_dir / "MODULES.skeleton.md")
     write_modules_md(view, out_dir)
@@ -906,4 +1193,8 @@ def render_all(codemap_data: dict[str, Any], out_dir: Path, stale_features: list
             feature_names=feature_names,
         )
     write_viewer_html(view, out_dir / "codemap.html")
+    if write_bundle:
+        from export import export_markdown_bundle
+
+        (out_dir / "CODEMAP_BUNDLE.md").write_text(export_markdown_bundle(out_dir), encoding="utf-8")
     return view
