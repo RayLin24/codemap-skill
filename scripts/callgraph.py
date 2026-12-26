@@ -104,10 +104,34 @@ AMBIGUOUS_FUNC_NAMES = {
 }
 
 
-def run_cmd(cmd: list[str], env: dict[str, str] | None = None) -> str:
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env
-    )
+def _ast_timeout_seconds() -> int | None:
+    raw = (os.environ.get("CODEMAP_AST_TIMEOUT") or "").strip()
+    if not raw:
+        return 300
+    try:
+        val = int(raw)
+        return val if val > 0 else None
+    except ValueError:
+        return 300
+
+
+def run_cmd(cmd: list[str], env: dict[str, str] | None = None, *, timeout: int | None = None) -> str:
+    eff_timeout = _ast_timeout_seconds() if timeout is None else timeout
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=eff_timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(
+            f"command timed out after {eff_timeout}s: {' '.join(cmd[:6])} ... "
+            "Set CODEMAP_AST_TIMEOUT=<seconds> to override."
+        ) from exc
     output = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode != 0:
         sys.stderr.write(output[-4000:])
@@ -156,17 +180,20 @@ def ensure_git_exclude(repo: Path, pattern: str = ".codemap/") -> bool:
     if not git_dir.is_dir():
         return False
     info_dir = git_dir / "info"
-    info_dir.mkdir(parents=True, exist_ok=True)
     exclude_file = info_dir / "exclude"
-    existing = ""
-    if exclude_file.exists():
-        existing = exclude_file.read_text(encoding="utf-8", errors="replace")
-    lines = [ln.strip() for ln in existing.splitlines()]
-    if entry_pattern in lines or entry_pattern.rstrip("/") in lines or pattern in lines or pattern.rstrip("/") in lines:
+    try:
+        info_dir.mkdir(parents=True, exist_ok=True)
+        existing = ""
+        if exclude_file.exists():
+            existing = exclude_file.read_text(encoding="utf-8", errors="replace")
+        lines = [ln.strip() for ln in existing.splitlines()]
+        if entry_pattern in lines or entry_pattern.rstrip("/") in lines or pattern in lines or pattern.rstrip("/") in lines:
+            return False
+        prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+        with exclude_file.open("a", encoding="utf-8") as fh:
+            fh.write(f"{prefix}# codemap local artifacts (auto-managed)\n{entry_pattern}\n")
+    except OSError:
         return False
-    prefix = "" if (not existing or existing.endswith("\n")) else "\n"
-    with exclude_file.open("a", encoding="utf-8") as fh:
-        fh.write(f"{prefix}# codemap local artifacts (auto-managed)\n{entry_pattern}\n")
     return True
 
 

@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -25,7 +26,7 @@ SCRIPTS_DIR = ROOT / "scripts"
 
 
 def check_integrity() -> list[str]:
-    """Verify manifest.json paths, SKILL.md frontmatter, and Python syntax."""
+    """Verify manifest.json completeness, SKILL.md frontmatter, viewer offline/JS syntax, sample JSONs, and Python syntax."""
     errors: list[str] = []
 
     manifest_path = ROOT / "manifest.json"
@@ -37,10 +38,20 @@ def check_integrity() -> list[str]:
         except (OSError, json.JSONDecodeError) as exc:
             errors.append(f"invalid manifest.json: {exc}")
         else:
-            for rel in manifest.get("files") or []:
+            if not str(manifest.get("version") or "").strip():
+                errors.append("manifest.json missing non-empty 'version'")
+            cli_rel = str(manifest.get("cli") or "").strip()
+            if not cli_rel or not (ROOT / cli_rel).is_file():
+                errors.append(f"manifest.json 'cli' missing or not a file: {cli_rel!r}")
+            listed_files = set(manifest.get("files") or [])
+            for rel in listed_files:
                 target = ROOT / rel
                 if not target.exists():
                     errors.append(f"manifest.json lists missing path: {rel}")
+            for py_file in sorted(SCRIPTS_DIR.glob("*.py")):
+                rel_py = py_file.relative_to(ROOT).as_posix()
+                if rel_py not in listed_files:
+                    errors.append(f"manifest.json['files'] missing script: {rel_py}")
 
     skill_md = ROOT / "SKILL.md"
     if not skill_md.is_file():
@@ -56,6 +67,53 @@ def check_integrity() -> list[str]:
                 errors.append("SKILL.md frontmatter missing 'name'")
             if not re.search(r"^description:\s*\S+", body, re.MULTILINE):
                 errors.append("SKILL.md frontmatter missing 'description'")
+
+    viewer_tpl = ROOT / "templates" / "viewer_template.html"
+    if not viewer_tpl.is_file():
+        errors.append("missing templates/viewer_template.html")
+    else:
+        vtext = viewer_tpl.read_text(encoding="utf-8")
+        for slot in ("__PAGE_TITLE__", "__CODEMAP_JSON__"):
+            if slot not in vtext:
+                errors.append(f"templates/viewer_template.html missing slot {slot}")
+        if re.search(r"<(?:script|link)\b[^>]*(?:src|href)\s*=\s*['\"]https?://", vtext, re.IGNORECASE):
+            errors.append("templates/viewer_template.html must not reference external http(s):// script/link URLs")
+        node_bin = shutil.which("node")
+        if node_bin:
+            scripts = re.findall(r"<script[^>]*>(.*?)</script>", vtext, re.DOTALL | re.IGNORECASE)
+            if not scripts:
+                errors.append("templates/viewer_template.html has no <script> blocks")
+            else:
+                # Check executable JS blocks (skip the JSON placeholder slot script).
+                for idx, block in enumerate(scripts):
+                    if "__CODEMAP_JSON__" in block:
+                        continue
+                    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+                        tf.write(block)
+                        tmp_js = Path(tf.name)
+                    try:
+                        proc = subprocess.run(
+                            [node_bin, "--check", str(tmp_js)],
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            check=False,
+                        )
+                        if proc.returncode != 0:
+                            errors.append(f"viewer_template.html <script> #{idx} failed node --check: {proc.stderr.strip()}")
+                    finally:
+                        tmp_js.unlink(missing_ok=True)
+
+    sample_nar_dir = ROOT / "examples" / "toy-fullstack" / "sample-narratives"
+    if sample_nar_dir.is_dir():
+        for jf in sorted(sample_nar_dir.glob("*.json")):
+            try:
+                parsed = json.loads(jf.read_text(encoding="utf-8"))
+                if not isinstance(parsed, dict):
+                    errors.append(f"sample narrative {jf.name} root must be a JSON object")
+            except (OSError, json.JSONDecodeError) as exc:
+                errors.append(f"invalid sample narrative JSON {jf.name}: {exc}")
 
     for folder in (SCRIPTS_DIR, TESTS_DIR):
         for py_file in sorted(folder.glob("*.py")):

@@ -174,7 +174,7 @@ def _rejects_ide_path(target: str) -> bool:
     Checked before any filesystem call so a UNC path cannot trigger an
     outbound SMB connection (NTLM credential leak) via stat.
     """
-    if not target or "\x00" in target or target in {".", ".."}:
+    if not target or any(ord(ch) < 32 for ch in target) or target in {".", ".."}:
         return True
     base = os.path.basename(target)
     # IDE launchers treat a leading dash as their own flag or subcommand.
@@ -218,6 +218,8 @@ def jetbrains_target(raw_uri: str) -> tuple[str, str] | None:
 def handle_uri(raw_uri: str) -> int:
     parsed = urlparse(raw_uri)
     scheme = (parsed.scheme or "").lower()
+    if scheme not in IDE_EXE_MAP:
+        return 1
     opened = jetbrains_target(raw_uri)
     if opened is None:
         return 1
@@ -242,8 +244,32 @@ def handle_uri(raw_uri: str) -> int:
     return 0
 
 
-def register_windows_protocols(uninstall: bool = False) -> list[str]:
-    """Register (or remove) HKCU URL protocols for pycharm://, webstorm://, idea://."""
+def generate_linux_desktop_entry(scheme: str, *, python_exe: str | None = None) -> str:
+    """Generate an XDG `.desktop` entry for a JetBrains URI scheme on Linux."""
+    key = (scheme or "").strip().lower()
+    if key not in IDE_EXE_MAP:
+        raise ValueError(f"unsupported IDE scheme {scheme!r}; expected one of {', '.join(sorted(IDE_EXE_MAP))}")
+    script_path = Path(__file__).resolve()
+    py = python_exe or sys.executable
+    return "\n".join(
+        [
+            "[Desktop Entry]",
+            "Type=Application",
+            f"Name=CodeMap {key.upper()} URI Handler",
+            f'Exec="{py}" "{script_path}" %u',
+            "StartupNotify=false",
+            "NoDisplay=true",
+            f"MimeType=x-scheme-handler/{key};",
+            "",
+        ]
+    )
+
+
+def register_windows_protocols(
+    uninstall: bool = False,
+    schemes: tuple[str, ...] = ("pycharm", "webstorm", "idea", "goland"),
+) -> list[str]:
+    """Register (or remove) HKCU URL protocols for pycharm://, webstorm://, idea://, goland://."""
     if sys.platform != "win32":
         return []
     import winreg
@@ -255,25 +281,28 @@ def register_windows_protocols(uninstall: bool = False) -> list[str]:
     cmd_str = f'"{runner}" "{script_path}" "%1"'
 
     results: list[str] = []
-    for scheme in ("pycharm", "webstorm", "idea"):
-        base_key = rf"Software\Classes\{scheme}"
+    for scheme in schemes:
+        key = scheme.lower()
+        if key not in IDE_EXE_MAP:
+            continue
+        base_key = rf"Software\Classes\{key}"
         if uninstall:
             for sub in (rf"{base_key}\shell\open\command", rf"{base_key}\shell\open", rf"{base_key}\shell", base_key):
                 try:
                     winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
                 except OSError:
                     pass
-            results.append(f"removed {scheme}://")
+            results.append(f"removed {key}://")
             continue
 
-        exe = find_ide_executable(scheme)
+        exe = find_ide_executable(key)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base_key) as k:
-            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f"URL:CodeMap {scheme.upper()} Protocol")
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f"URL:CodeMap {key.upper()} Protocol")
             winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"{base_key}\shell\open\command") as ck:
             winreg.SetValueEx(ck, "", 0, winreg.REG_SZ, cmd_str)
         status = str(exe) if exe else "(auto-detect on launch)"
-        results.append(f"{scheme}:// -> {status}")
+        results.append(f"{key}:// -> {status}")
     return results
 
 
@@ -284,5 +313,10 @@ if __name__ == "__main__":
     elif len(sys.argv) >= 2 and sys.argv[1] == "--uninstall":
         for ln in register_windows_protocols(uninstall=True):
             print("UNINSTALLED:", ln)
+    elif len(sys.argv) >= 3 and sys.argv[1] == "--print-desktop":
+        try:
+            sys.stdout.write(generate_linux_desktop_entry(sys.argv[2]))
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
     elif len(sys.argv) >= 2:
         raise SystemExit(handle_uri(sys.argv[1]))
