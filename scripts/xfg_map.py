@@ -407,11 +407,6 @@ def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> di
         nxt: set[str] = set()
         for graph in graphs:
             nodes = {n.get("id"): n for n in graph.get("nodes") or [] if n.get("id")}
-            by_file: dict[str, set[str]] = defaultdict(set)
-            for n in nodes.values():
-                sf = (n.get("source_file") or "").replace("\\", "/")
-                if sf:
-                    by_file[sf].add(n["id"])
             id_file = {i: (n.get("source_file") or "").replace("\\", "/") for i, n in nodes.items()}
             for e in graph.get("links") or []:
                 rel = e.get("relation") or ""
@@ -628,10 +623,36 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
             }
         )
 
-    # Cap source classes but always keep table/external.
+    # Cap source classes (prioritizing primary chain, connected files, and key layers) while keeping table/external.
     source = [c for c in classes if c["role"] not in {"table", "external"}]
     sinks = [c for c in classes if c["role"] in {"table", "external"}]
     if len(source) > 12:
+        primary_files = {(n.get("file") or "").replace("\\", "/") for n in primary_tree if n.get("file")}
+        if primary_link:
+            for lk_field in ("fe_file", "be_file"):
+                lf = (primary_link.get(lk_field) or "").replace("\\", "/")
+                if lf:
+                    primary_files.add(lf)
+        edge_files = {a for a, _ in edges} | {b for _, b in edges}
+        role_rank = {
+            "frontend": 0,
+            "fe_api": 1,
+            "api": 2,
+            "service": 3,
+            "domain": 4,
+            "db": 5,
+            "router": 6,
+            "core": 7,
+        }
+        source.sort(
+            key=lambda c: (
+                0 if c["file"] in primary_files else 1,
+                0 if c["file"] in edge_files else 1,
+                role_rank.get(c["role"], 8),
+                0 if c.get("methods") else 1,
+                c["file"],
+            )
+        )
         source = source[:12]
     classes = source + sinks
     edges |= graph_file_edges(graphs, {c["file"] for c in classes})
@@ -755,12 +776,22 @@ def build_overview(classes: list[dict[str, Any]], edges: list[tuple[str, str]], 
             continue
         seen_e.add(pair)
         lines.append(f"    {pair[0]} --> {pair[1]}")
-    # Sink edges: service/api -> table/external when no explicit file edge exists.
+    # Sink edges: anchor tables to db/repository first, externals to service/api first.
     sinks = [c for c in classes if c["role"] in {"table", "external"}]
     callers = [c for c in classes if c["role"] in {"service", "db", "api"}]
     if callers and sinks:
-        anchor = next((c for c in callers if c["role"] == "service"), callers[0])
+        table_anchor = (
+            next((c for c in callers if c["role"] == "db"), None)
+            or next((c for c in callers if c["role"] == "service"), None)
+            or callers[0]
+        )
+        ext_anchor = (
+            next((c for c in callers if c["role"] == "service"), None)
+            or next((c for c in callers if c["role"] == "api"), None)
+            or callers[0]
+        )
         for sk in sinks:
+            anchor = table_anchor if sk["role"] == "table" else ext_anchor
             pair = (ids[anchor["token"]], ids[sk["token"]])
             if pair not in seen_e:
                 seen_e.add(pair)
@@ -851,10 +882,53 @@ def build_sequence(model: dict[str, Any], styles: dict[str, str]) -> str:
 
     walk(model.get("primary_raw"), None)
     ext = next((c for c in classes if c["role"] == "external"), None)
-    notify = next((m for c in classes if c["role"] == "service" for m in c["methods"] if "notify" in m["name"]), None)
-    if ext and notify and any(p["id"] == "Svc" for p in participants):
-        add_part("ExtN", ext["name"])
-        messages.append(("Svc", "ExtN", notify["token"]))
+    if ext:
+        ext_keywords = (
+            "notify",
+            "send",
+            "publish",
+            "emit",
+            "webhook",
+            "http",
+            "request",
+            "fetch",
+            "llm",
+            "chat",
+            "upload",
+            "sync",
+            "invoke",
+            "dispatch",
+            "push",
+            "mail",
+            "sms",
+            "call",
+        )
+        ext_caller_pid = ""
+        ext_method: dict[str, Any] | None = None
+        for kw in ext_keywords:
+            for role_name in ("service", "domain", "api"):
+                pid = role_pid[role_name]
+                if not any(p["id"] == pid for p in participants):
+                    continue
+                hit = next(
+                    (
+                        m
+                        for c in classes
+                        if c["role"] == role_name
+                        for m in c["methods"]
+                        if kw in m["name"].lower()
+                    ),
+                    None,
+                )
+                if hit:
+                    ext_caller_pid = pid
+                    ext_method = hit
+                    break
+            if ext_method:
+                break
+        if ext_method and ext_caller_pid:
+            add_part("ExtN", ext["name"])
+            messages.append((ext_caller_pid, "ExtN", ext_method["token"]))
     if len(participants) < 2 and classes:
         c0 = next(c for c in classes if c["role"] not in {"table", "external"})
         add_part("User", "调用方")

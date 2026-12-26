@@ -264,6 +264,7 @@
   }
   .nav-dot.ready { background: var(--green); }
   .nav-dot.skeleton { background: var(--amber); }
+  .nav-dot.stale { background: var(--rose); box-shadow: 0 0 0 2px var(--rose-soft); }
   .nav-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-count {
     font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 11px;
@@ -927,6 +928,45 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   }
+  @media print {
+    :root, [data-theme="dark"] {
+      --bg: #ffffff;
+      --bg-subtle: #f8fafc;
+      --surface: #ffffff;
+      --surface-hover: #ffffff;
+      --surface-inset: #f8fafc;
+      --border: #cbd5e1;
+      --border-strong: #94a3b8;
+      --text: #0f172a;
+      --text-2: #334155;
+      --text-3: #475569;
+      --hero-bg: #ffffff;
+    }
+    html, body, .app, .workspace, .main {
+      height: auto !important;
+      max-width: none !important;
+      overflow: visible !important;
+      display: block !important;
+      background: #ffffff !important;
+      color: #0f172a !important;
+    }
+    .main { padding: 0 !important; }
+    .container { max-width: none !important; animation: none !important; }
+    .topbar, .sidebar, .drawer-backdrop, .toast, .skip-link,
+    .tabs-bar, .diagram-tools, .filter-bar, .inline-filter, .seg-switch {
+      display: none !important;
+    }
+    .hero, .card, .step-card, .rule-card, .tldr-card, .example-card, .endpoint-card, .bf-node {
+      box-shadow: none !important;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .endpoint-body { display: block !important; }
+    .diagram-stage { overflow: visible !important; }
+    .diagram-stage svg { max-width: 100% !important; height: auto !important; }
+    .table-wrap { overflow: visible !important; }
+    a.code-chip { text-decoration: none; }
+  }
 </style>
 </head>
 <body>
@@ -970,6 +1010,10 @@
           <option value="copy">仅复制路径</option>
         </select>
       </label>
+      <button id="printBtn" class="icon-btn" title="打印或导出当前视图为 PDF" aria-label="打印或导出 PDF">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+        <span class="btn-label">打印/PDF</span>
+      </button>
       <button id="themeBtn" class="icon-btn" aria-label="切换浅色或深色主题"></button>
     </div>
   </header>
@@ -1386,9 +1430,11 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
           <div class="nav-group-list">
             ${list.map(f => {
               const active = state.view === `feature:${f.key}` && !state.search;
+              const dotCls = f.is_stale ? "stale" : (f.has_narrative ? "ready" : "skeleton");
+              const statusLabel = f.is_stale ? "代码已变更·待刷新" : (f.has_narrative ? "已精讲" : "待精讲");
               return `
-                <button class="nav-item ${active ? "active" : ""}" data-nav="feature:${esc(f.key)}" title="${esc(f.zh_name)} (${esc(f.key)})">
-                  <span class="nav-dot ${f.has_narrative ? "ready" : "skeleton"}" aria-hidden="true"></span>
+                <button class="nav-item ${active ? "active" : ""}" data-nav="feature:${esc(f.key)}" title="${esc(f.zh_name)} (${esc(f.key)}) — ${statusLabel}">
+                  <span class="nav-dot ${dotCls}" aria-hidden="true"></span>
                   <span class="nav-label">${esc(f.zh_name || f.key)}</span>
                   <span class="nav-count">${f.entry_count || 0}</span>
                 </button>`;
@@ -1919,9 +1965,11 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
             <div class="feat-mini-title">${esc(f.zh_name || f.key)}</div>
             <div class="feat-mini-key">${esc(f.menu_group || "")} · ${esc(f.key)}</div>
           </div>
-          ${!f.has_narrative
-            ? '<span class="tag tag-amber">待精讲</span>'
-            : `<span class="feat-mini-arrow">${icon("arrowRight", "ico-sm")}</span>`}
+          ${f.is_stale
+            ? '<span class="tag tag-rose">待刷新</span>'
+            : (!f.has_narrative
+              ? '<span class="tag tag-amber">待精讲</span>'
+              : `<span class="feat-mini-arrow">${icon("arrowRight", "ico-sm")}</span>`)}
         </div>
         <div class="feat-mini-desc">${esc(f.one_liner || "点击查看该模块的业务主流程、接口调用链与数据库表。")}</div>
         <div class="feat-mini-meta">
@@ -1956,6 +2004,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
           </div>
           <div class="hero-meta">
             <span class="tag tag-blue">${DATA.mode === "fullstack" ? "前后端全栈联动" : "单仓库视图"}</span>
+            ${(DATA.stale_features || []).length ? `<span class="tag tag-amber">${icon("alert", "ico-xs")}代码已变更 · ${DATA.stale_features.length} 个待刷新</span>` : ""}
             ${DATA.git_label ? `<span class="tag tag-gray tag-mono">${esc(cleanTicks(DATA.git_label))}</span>` : ""}
             <span class="tag tag-gray">${esc(DATA.generated_at)}</span>
           </div>
@@ -2240,6 +2289,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
             <span class="tag tag-gray tag-mono">${esc(f.key)}</span>
           </div>
           <div class="hero-meta">
+            ${f.is_stale ? `<span class="tag tag-amber">${icon("alert", "ico-xs")}代码已变更·待刷新</span>` : ""}
             ${f.menu_group ? `<span class="tag tag-purple">${esc(f.menu_group)}</span>` : ""}
             ${nar.roles ? `<span class="tag tag-green">${icon("user", "ico-xs")}${esc(nar.roles)}</span>` : ""}
           </div>
@@ -2671,6 +2721,11 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     renderAll();
     showToast("已切换代码跳转方式：" + e.target.options[e.target.selectedIndex].text);
   });
+
+  const printBtn = document.getElementById("printBtn");
+  if (printBtn) {
+    printBtn.addEventListener("click", () => window.print());
+  }
 
   document.getElementById("themeBtn").addEventListener("click", () => {
     state.theme = state.theme === "dark" ? "light" : "dark";

@@ -104,10 +104,16 @@ def load_narratives(out_dir: Path) -> tuple[dict[str, Any], dict[str, dict[str, 
     return overview, features
 
 
-def _collect_unified_view(codemap_data: dict[str, Any], overview: dict[str, Any], narratives: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _collect_unified_view(
+    codemap_data: dict[str, Any],
+    overview: dict[str, Any],
+    narratives: dict[str, dict[str, Any]],
+    stale_features: list[str] | None = None,
+) -> dict[str, Any]:
     """Normalize both single-repo and fullstack codemap_data into one uniform view model."""
     is_fs = codemap_data.get("mode") == "fullstack"
     layer_descs: dict[str, str] = overview.get("layer_descriptions") or {}
+    stale_set = set(stale_features or [])
 
     layers_list: list[dict[str, Any]] = []
     smells: list[dict[str, str]] = []
@@ -171,6 +177,7 @@ def _collect_unified_view(codemap_data: dict[str, Any], overview: dict[str, Any]
                     "menu_group": mgroup,
                     "one_liner": nar.get("one_liner") or f"涉及前端 {fe_cnt} 个文件、后端 {be_cnt} 个文件，已打通 {len(u.get('fullstack_links', []))} 条前后端链路。",
                     "has_narrative": bool(nar),
+                    "is_stale": fkey in stale_set,
                     "narrative": nar,
                     "file_count": fe_cnt + be_cnt,
                     "entry_count": entry_cnt,
@@ -195,6 +202,7 @@ def _collect_unified_view(codemap_data: dict[str, Any], overview: dict[str, Any]
             "matched_routes": codemap_data["matched_route_count"],
             "tables": len(all_tables_map),
             "pruned_ghosts": fe["totals"]["pruned_ghost_edges"] + be["totals"]["pruned_ghost_edges"],
+            "stale_features": len(stale_set),
         }
         matched_links = codemap_data.get("matched_links", [])
         repo_role = "fullstack"
@@ -252,6 +260,7 @@ def _collect_unified_view(codemap_data: dict[str, Any], overview: dict[str, Any]
                     "menu_group": mgroup,
                     "one_liner": nar.get("one_liner") or f"共 {fstat['file_count']} 个代码文件，{len(fe_pages) + len(be_apis)} 个业务入口。",
                     "has_narrative": bool(nar),
+                    "is_stale": fkey in stale_set,
                     "narrative": nar,
                     "file_count": fstat["file_count"],
                     "entry_count": len(fe_pages) + len(be_apis),
@@ -276,6 +285,7 @@ def _collect_unified_view(codemap_data: dict[str, Any], overview: dict[str, Any]
             "matched_routes": 0,
             "tables": len(all_tables_map),
             "pruned_ghosts": rdata["totals"]["pruned_ghost_edges"],
+            "stale_features": len(stale_set),
         }
 
     all_tables = [
@@ -294,6 +304,7 @@ def _collect_unified_view(codemap_data: dict[str, Any], overview: dict[str, Any]
         "be_repo": be_repo,
         "overview": overview,
         "metrics": metrics,
+        "stale_features": sorted(stale_set),
         "layers": layers_list,
         "features": features_list,
         "matched_links": matched_links,
@@ -327,6 +338,8 @@ def write_skeleton_md(view: dict[str, Any], stale_features: list[str], out_path:
     lines += ["", "## 二、业务功能与预提取调用链", ""]
     for f in view["features"]:
         status_tag = "✅ 已精讲" if f["has_narrative"] else "⏳ 待写 narrative"
+        if f.get("is_stale"):
+            status_tag += " · ⚠️ 代码变更待刷新"
         lines += [
             f"### {f['zh_name']} (`{f['key']}`) — {status_tag}",
             f"- **分组线索：** {f['menu_group']} · **文件数：** {f['file_count']} · **入口数：** {f['entry_count']} · **全栈匹配：** {f['matched_count']}",
@@ -551,11 +564,19 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
     """Compile beginner-friendly master MODULES.md."""
     ov = view.get("overview") or {}
     m = view["metrics"]
+    stale_list = view.get("stale_features") or []
     lines = [
         f"# {view['title']} — 全局模块地图与调用链导读",
         "",
         f"> 生成时间：{view['generated_at']} · {view['git_label']} · 交互看板：`codemap.html`（浏览器直接打开）",
         f"> 规模：业务功能 **{m['features']}** 个 · 源码文件 **{m['code_files']}** 个 · 全栈打通链路 **{m['matched_routes']}** 条 · 识别库表 **{m['tables']}** 张 · 已过滤误连幽灵边 **{m['pruned_ghosts']}** 条",
+    ]
+    if stale_list:
+        lines.append(
+            f"> ⚠️ 代码变更待刷新（**{len(stale_list)}** 个模块）："
+            + "、".join(f"`{k}`" for k in stale_list)
+        )
+    lines += [
         "",
         "## 一、3 分钟看懂这个项目",
         "",
@@ -589,8 +610,9 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
 
     lines += ["", "## 三、业务功能全景目录", "", "| 所属板块 | 业务功能 | 功能键 | 一句话说清做什么 | 入口数 | 涉及库表 | 详细调用链 |", "|---|---|---|---|---:|---:|---|"]
     for f in view["features"]:
+        stale_badge = " ⏳待刷新" if f.get("is_stale") else ""
         lines.append(
-            f"| {_md_cell(f['menu_group'])} | **{_md_cell(f['zh_name'])}** | `{_md_cell(f['key'])}` | "
+            f"| {_md_cell(f['menu_group'])} | **{_md_cell(f['zh_name'])}**{stale_badge} | `{_md_cell(f['key'])}` | "
             f"{_md_cell(f['one_liner'])} | {f['entry_count']} | {f['table_count']} | [flows/{f['key']}.md](flows/{f['key']}.md) |"
         )
 
@@ -681,9 +703,10 @@ def write_viewer_html(view: dict[str, Any], out_path: Path) -> None:
 def render_all(codemap_data: dict[str, Any], out_dir: Path, stale_features: list[str] | None = None) -> dict[str, Any]:
     """Compile skeleton, MODULES.md, flows/*.md, and interactive codemap.html."""
     overview, narratives = load_narratives(out_dir)
-    view = _collect_unified_view(codemap_data, overview, narratives)
+    stale_list = stale_features or []
+    view = _collect_unified_view(codemap_data, overview, narratives, stale_features=stale_list)
 
-    write_skeleton_md(view, stale_features or [], out_dir / "MODULES.skeleton.md")
+    write_skeleton_md(view, stale_list, out_dir / "MODULES.skeleton.md")
     write_modules_md(view, out_dir)
     flows_dir = out_dir / "flows"
     flows_dir.mkdir(parents=True, exist_ok=True)

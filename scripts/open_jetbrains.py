@@ -1,12 +1,12 @@
-"""Windows/macOS URI protocol handler for standalone JetBrains IDEs (PyCharm, WebStorm, IDEA).
+"""Cross-platform (Windows/macOS/Linux) URI protocol handler for JetBrains IDEs.
 
 Handles URIs of the form:
-  pycharm://open?file=D:/path/to/file.py&line=42
-  webstorm://open?file=D:/path/to/file.ts&line=12
-  idea://open?file=D:/path/to/File.java&line=88
+  pycharm://open?file=/path/to/file.py&line=42
+  webstorm://open?file=/path/to/file.ts&line=12
+  idea://open?file=/path/to/File.java&line=88
 
-Locates the matching JetBrains executable (running process first, then standard install
-directories) and launches `<ide>.exe --line <line> <file>` with zero console flicker.
+Locates the matching JetBrains executable across standard platform install
+directories, Toolbox scripts, or PATH, and launches `<ide> --line <line> -- <file>`.
 """
 
 from __future__ import annotations
@@ -25,6 +25,13 @@ IDE_EXE_MAP = {
     "goland": ("goland64.exe", "goland.exe"),
 }
 
+IDE_UNIX_BIN = {
+    "pycharm": ("pycharm", "pycharm.sh"),
+    "webstorm": ("webstorm", "webstorm.sh"),
+    "idea": ("idea", "idea.sh"),
+    "goland": ("goland", "goland.sh"),
+}
+
 IDE_DIR_PREFIX = {
     "pycharm": "pycharm",
     "webstorm": "webstorm",
@@ -33,13 +40,19 @@ IDE_DIR_PREFIX = {
 }
 
 
-def find_ide_executable(scheme: str) -> Path | None:
-    exe_names = IDE_EXE_MAP.get(scheme.lower())
-    if not exe_names:
-        return None
-    prefix = IDE_DIR_PREFIX[scheme.lower()]
+def _find_on_path(names: tuple[str, ...]) -> Path | None:
+    for name in names:
+        for d in os.environ.get("PATH", "").split(os.pathsep):
+            if not d:
+                continue
+            p = Path(d) / name
+            if p.is_file():
+                return p
+    return None
 
-    # 1. Check standard JetBrains installation folders across C:/D:/E: and LocalAppData
+
+def _find_windows_ide(key: str, prefix: str) -> Path | None:
+    exe_names = IDE_EXE_MAP[key]
     search_roots = [
         Path(r"D:\Program Files\JetBrains"),
         Path(r"C:\Program Files\JetBrains"),
@@ -55,23 +68,101 @@ def find_ide_executable(scheme: str) -> Path | None:
         for child in root.iterdir():
             if not child.is_dir():
                 continue
-            if prefix in child.name.lower() or scheme.lower() in child.name.lower():
+            if prefix in child.name.lower() or key in child.name.lower():
                 for exe in exe_names:
                     p = child / "bin" / exe
                     if p.is_file():
                         candidates.append(p)
     if candidates:
-        # Pick newest version folder alphabetically descending (e.g. 2026.2 > 2025.3)
+        candidates.sort(key=lambda p: str(p).lower(), reverse=True)
+        return candidates[0]
+    return _find_on_path(exe_names)
+
+
+def _find_macos_ide(key: str, prefix: str) -> Path | None:
+    bin_names = IDE_UNIX_BIN[key]
+    home = Path.home()
+    app_roots = [
+        Path("/Applications"),
+        home / "Applications",
+        home / "Applications" / "JetBrains Toolbox",
+    ]
+    candidates: list[Path] = []
+    for root in app_roots:
+        if not root.is_dir():
+            continue
+        for child in root.iterdir():
+            if not child.is_dir() or not child.name.endswith(".app"):
+                continue
+            low = child.name.lower()
+            if prefix in low or key in low:
+                for bname in bin_names:
+                    p = child / "Contents" / "MacOS" / bname
+                    if p.is_file():
+                        candidates.append(p)
+    if candidates:
         candidates.sort(key=lambda p: str(p).lower(), reverse=True)
         return candidates[0]
 
-    # 2. Fallback: check PATH
-    for exe in exe_names:
-        for d in os.environ.get("PATH", "").split(os.pathsep):
-            p = Path(d) / exe
+    toolbox_scripts = home / "Library" / "Application Support" / "JetBrains" / "Toolbox" / "scripts"
+    for bname in bin_names:
+        p = toolbox_scripts / bname
+        if p.is_file():
+            return p
+    return _find_on_path(bin_names)
+
+
+def _find_linux_ide(key: str, prefix: str) -> Path | None:
+    bin_names = IDE_UNIX_BIN[key]
+    home = Path.home()
+    script_dirs = [
+        home / ".local" / "share" / "JetBrains" / "Toolbox" / "scripts",
+        home / ".local" / "bin",
+    ]
+    for sdir in script_dirs:
+        if not sdir.is_dir():
+            continue
+        for bname in bin_names:
+            p = sdir / bname
             if p.is_file():
                 return p
-    return None
+
+    install_roots = [
+        Path("/opt"),
+        Path("/opt/jetbrains"),
+        home / ".local" / "share" / "JetBrains" / "Toolbox" / "apps",
+        Path("/snap"),
+    ]
+    candidates: list[Path] = []
+    for root in install_roots:
+        if not root.is_dir():
+            continue
+        for child in root.iterdir():
+            if not child.is_dir():
+                continue
+            low = child.name.lower()
+            if prefix in low or key in low:
+                for bname in bin_names:
+                    for rel in (Path("bin") / bname, Path("current") / "bin" / bname):
+                        p = child / rel
+                        if p.is_file():
+                            candidates.append(p)
+    if candidates:
+        candidates.sort(key=lambda p: str(p).lower(), reverse=True)
+        return candidates[0]
+    return _find_on_path(bin_names)
+
+
+def find_ide_executable(scheme: str) -> Path | None:
+    key = (scheme or "").lower()
+    if key not in IDE_EXE_MAP:
+        return None
+    prefix = IDE_DIR_PREFIX[key]
+    if sys.platform == "win32":
+        return _find_windows_ide(key, prefix)
+    if sys.platform == "darwin":
+        return _find_macos_ide(key, prefix)
+    return _find_linux_ide(key, prefix)
 
 
 _UNC_RE = re.compile(r"^[/\\]{2}")
