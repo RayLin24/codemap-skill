@@ -540,7 +540,8 @@ class TestRound3CallgraphAndCli(unittest.TestCase):
         # #31 --version
         ver = _run_cli("--version")
         self.assertEqual(ver.returncode, 0)
-        self.assertIn("1.2.0", ver.stdout)
+        manifest_ver = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))["version"]
+        self.assertIn(manifest_ver, ver.stdout)
 
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)

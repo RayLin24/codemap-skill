@@ -84,13 +84,62 @@ def _uv_install_hint() -> str:
     return "curl -LsSf https://astral.sh/uv/install.sh | sh"
 
 
-def _check_repo_readiness(repo: Path, out_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Inspect a target repository's .codemap state, git exclude, and narrative JSON health."""
+def _check_repo_readiness(
+    repo: Path,
+    out_dir: Path | None = None,
+    config_path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Inspect a target repository's config, .codemap state, git exclude, prev snapshot, xfg maps, and narratives."""
     import json
+
+    from config import load_project_config
 
     repo = repo.resolve()
     target_out = (out_dir or (repo / ".codemap")).resolve()
     repo_checks: list[dict[str, Any]] = []
+
+    proj_cfg = load_project_config(repo, config_path)
+    if proj_cfg["errors"]:
+        repo_checks.append(
+            {
+                "name": "repo.config",
+                "status": "error",
+                "required": False,
+                "version": Path(proj_cfg["path"]).name if proj_cfg["path"] else "",
+                "path": proj_cfg["path"],
+                "detail": "; ".join(proj_cfg["errors"][:3]),
+                "hint": "Fix invalid keys/values or run `codemap.py init --show` to inspect valid schema",
+            }
+        )
+    elif proj_cfg["found"]:
+        warn_count = len(proj_cfg["warnings"])
+        repo_checks.append(
+            {
+                "name": "repo.config",
+                "status": "warn" if warn_count else "ok",
+                "required": False,
+                "version": Path(proj_cfg["path"]).name,
+                "path": proj_cfg["path"],
+                "detail": (
+                    f"loaded with {warn_count} warning(s): {'; '.join(proj_cfg['warnings'][:2])}"
+                    if warn_count
+                    else "project config loaded and valid"
+                ),
+                "hint": "",
+            }
+        )
+    else:
+        repo_checks.append(
+            {
+                "name": "repo.config",
+                "status": "info",
+                "required": False,
+                "version": "",
+                "path": str(repo / ".codemap.json"),
+                "detail": "no .codemap.json / .codemap.toml found; using defaults",
+                "hint": f"Optional: run `python scripts/codemap.py init {repo}` to generate a starter config",
+            }
+        )
 
     cm_path = target_out / "codemap.json"
     if not cm_path.is_file():
@@ -160,6 +209,37 @@ def _check_repo_readiness(repo: Path, out_dir: Path | None = None) -> list[dict[
                 }
             )
 
+    prev_path = target_out / "codemap.prev.json"
+    repo_checks.append(
+        {
+            "name": "repo.prev_snapshot",
+            "status": "ok" if prev_path.is_file() else "info",
+            "required": False,
+            "version": "",
+            "path": str(prev_path),
+            "detail": "previous snapshot archived; ready for `codemap.py diff`"
+            if prev_path.is_file()
+            else "no codemap.prev.json yet (created automatically on second `analyze`)",
+            "hint": "",
+        }
+    )
+
+    xfg_dir = target_out / "xfg"
+    xfg_htmls = list(xfg_dir.glob("*/*.html")) if xfg_dir.is_dir() else []
+    repo_checks.append(
+        {
+            "name": "repo.xfg_maps",
+            "status": "ok" if xfg_htmls else "info",
+            "required": False,
+            "version": f"{len(xfg_htmls)} map(s)",
+            "path": str(xfg_dir),
+            "detail": f"{len(xfg_htmls)} xfg three-pane HTML map(s) found"
+            if xfg_htmls
+            else "no xfg three-pane maps generated yet (optional: `codemap.py map`)",
+            "hint": "",
+        }
+    )
+
     git_exclude = repo / ".git" / "info" / "exclude"
     if (repo / ".git").exists():
         has_excl = False
@@ -189,6 +269,7 @@ def run_doctor(
     *,
     repo: Path | None = None,
     out_dir: Path | None = None,
+    config_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Inspect runtime tools, versions, bundled skill files, and optional target repo."""
     root = (skill_root or SKILL_ROOT).resolve()
@@ -205,6 +286,42 @@ def run_doctor(
             "path": sys.executable,
             "detail": "Python >= 3.10 satisfied" if py_ok else "Python 3.10+ is required",
             "hint": "" if py_ok else "Upgrade to Python 3.10 or newer",
+        }
+    )
+
+    try:
+        import tomllib  # noqa: F401
+
+        has_tomllib = True
+    except ModuleNotFoundError:
+        has_tomllib = False
+    checks.append(
+        {
+            "name": "tomllib",
+            "status": "ok" if has_tomllib else "info",
+            "required": False,
+            "version": "stdlib" if has_tomllib else "fallback",
+            "path": "",
+            "detail": "stdlib tomllib available for full .codemap.toml support"
+            if has_tomllib
+            else "Python 3.10 detected; built-in zero-dep TOML subset fallback active",
+            "hint": "",
+        }
+    )
+
+    stdout_enc = (getattr(sys.stdout, "encoding", None) or "").lower()
+    utf8_ok = "utf-8" in stdout_enc or "utf8" in stdout_enc or os.environ.get("PYTHONUTF8") == "1"
+    checks.append(
+        {
+            "name": "encoding",
+            "status": "ok" if utf8_ok else "warn",
+            "required": False,
+            "version": stdout_enc or "unknown",
+            "path": "",
+            "detail": "UTF-8 stdio encoding ready for Chinese/Unicode narratives"
+            if utf8_ok
+            else f"stdout encoding is {stdout_enc or 'unknown'}; set PYTHONUTF8=1 if Unicode renders garbled",
+            "hint": "" if utf8_ok else "Set PYTHONUTF8=1 in environment",
         }
     )
 
@@ -294,7 +411,7 @@ def run_doctor(
     )
 
     if repo is not None:
-        checks.extend(_check_repo_readiness(repo, out_dir))
+        checks.extend(_check_repo_readiness(repo, out_dir, config_path=config_path))
 
     core_ok = all(c["status"] == "ok" for c in checks if c["required"]) and not any(
         c["status"] == "error" for c in checks

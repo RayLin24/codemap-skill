@@ -364,7 +364,7 @@ class DoctorScaffoldAndCliJsonTests(unittest.TestCase):
         report = doctor.run_doctor(ROOT)
         self.assertTrue(report["ok"])
         names = {c["name"] for c in report["checks"]}
-        self.assertEqual(names, {"python", "uvx", "git", "node", "chrome", "assets"})
+        self.assertTrue({"python", "uvx", "git", "node", "chrome", "assets"}.issubset(names))
         text = doctor.format_doctor_report(report)
         self.assertIn("CODEMAP DOCTOR  status=OK", text)
 
