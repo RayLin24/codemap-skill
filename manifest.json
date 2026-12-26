@@ -20,6 +20,8 @@
     "scripts/extractors.py",
     "scripts/render.py",
     "scripts/validator.py",
+    "scripts/scaffold.py",
+    "scripts/doctor.py",
     "scripts/xfg_map.py",
     "scripts/open_jetbrains.py",
     "templates/viewer_template.html",
@@ -52,7 +54,8 @@
   "supported_stacks": [
     "Python (FastAPI / Flask)",
     "Java / Kotlin (Spring Boot + Maven multi-module + MyBatis / JPA)",
-    "TypeScript / JavaScript / Vue / React (nested router + axios/fetch route matching)"
+    "TypeScript / JavaScript / Vue / React / NestJS (nested & JSX router + axios/fetch + TypeORM/SQL)",
+    "Go (Gin / Echo / Fiber + GORM)"
   ],
   "platform_support": {
     "cli_analyze_render_trace_impact_status": [
@@ -60,8 +63,8 @@
       "macOS",
       "Linux"
     ],
-    "viewer_html": "Any modern browser (zero external CDN requests; offline single-file HTML)",
-    "register_ide": "Windows only (HKCU registry via winreg for pycharm://, webstorm://, idea://)"
+    "viewer_html": "Any modern browser (zero external CDN requests; offline single-file HTML with print/PDF layout)",
+    "register_ide": "Windows only for HKCU registry registration (winreg); open_jetbrains.py executable discovery supports Windows, macOS, and Linux"
   },
   "license": "Apache-2.0"
 }

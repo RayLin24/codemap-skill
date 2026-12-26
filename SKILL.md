@@ -47,9 +47,10 @@ description: >-
 python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"
 ```
 
-- 依赖 `uvx`（用于零安装拉起固定版本 `graphifyy[sql]==0.9.102`，纯本地离线 AST，不消耗 LLM API）。
+- 依赖 `uvx`（用于零安装拉起固定版本 `graphifyy[sql]==0.9.102`，纯本地离线 AST，不消耗 LLM API）；首次在陌生环境运行前可先执行 `python "<skill-dir>/scripts/codemap.py" doctor` 检查依赖与资源完整性。
 - 常用参数见 [reference.md](reference.md)：`--single`（强制单仓）、`--frontend <dir> --backend <dir>`（手动配对）、`--skip-graphify`（跳过 AST 重扫仅重聚合）、`--force`（强制全量重扫）、`--outside`（改存到仓库外 `<父目录>/.codemap/<仓库名>`）。
-- 脚本运行结束后会打印 `missing_narratives`（尚未写通俗精讲的模块）与 `stale_features`（自上次运行后源码发生改动的模块）。
+- 脚本运行结束后会打印 `missing_narratives`（尚未写通俗精讲的模块）与 `stale_features`（自上次运行后源码发生改动的模块，渲染后会在 `MODULES.md` 与 `codemap.html` 中高亮「待刷新」）。
+- 如需为待写模块预填真实 `file` / `line` / `symbol` / `tables` 骨架，可先运行 `python "<skill-dir>/scripts/codemap.py" scaffold "<仓库路径>"`（生成带 `"_draft": true` 的草稿，不会覆盖已有精讲；写完业务正文后记得删掉 `"_draft"` 字段）。
 
 ### 第 2 步：读静态事实骨架，规划并行分批精讲
 
@@ -91,7 +92,7 @@ python "<skill-dir>/scripts/codemap.py" render "<仓库路径>"
 ```
 
 自查 4 项：
-1. 运行 `python "<skill-dir>/scripts/codemap.py" validate "<仓库路径>"` 与 `status "<仓库路径>"`，确认 0 错误、`MISSING (0)` 且 `OVERVIEW: yes`（确保没有损坏 JSON、孤儿精讲或越界行号）；
+1. 运行 `python "<skill-dir>/scripts/codemap.py" validate "<仓库路径>"` 与 `status "<仓库路径>"`，确认 0 错误、`MISSING (0)`、无残留 `DRAFT_NARRATIVES` 且 `OVERVIEW: yes`（确保没有损坏 JSON、孤儿精讲或越界行号）；
 2. 确认 `.codemap/codemap.html`、`.codemap/MODULES.md` 及 `.codemap/flows/*.md` 均已生成；
 3. 检查仓库 `git status --short` 与运行前完全一致（验证 `.git/info/exclude` 生效、零污染 Git）；
 4. 向用户简洁汇报：

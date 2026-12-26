@@ -5,6 +5,9 @@
 脚本路径：`<skill-dir>/scripts/codemap.py`（将 `<skill-dir>` 替换为本技能实际安装目录，例如 `~/.claude/skills/codemap` 或 `~/.agents/skills/codemap`）。
 
 ```bash
+# 0. 环境与打包资源自检（Python / uvx / git / Node / Chrome / templates & vendor）
+python "<skill-dir>/scripts/codemap.py" doctor [--json]
+
 # 1. 静态建图、幽灵边清洗、前后端自动配对、提取调用树与库表、生成初始看板
 python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"
 
@@ -17,19 +20,22 @@ python "<skill-dir>/scripts/codemap.py" analyze "<主目录>" --frontend "<前�
 # 跳过 AST 重扫，仅重跑规则提取与调用树聚合（秒级）
 python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>" --skip-graphify
 
+# 1.5 生成带真实 file:line 锚点的草稿 narrative/*.json（不覆盖已有文件；--force 强制覆盖）
+python "<skill-dir>/scripts/codemap.py" scaffold "<仓库路径>" [--feature <key>] [--force] [--json]
+
 # 2. 合并 narrative/*.json 编译 MODULES.md、flows/*.md 和 codemap.html
 python "<skill-dir>/scripts/codemap.py" render "<仓库路径>"
 
-# 3. 导出指定模块或接口的多跳调用树、全栈配对与库表
-python "<skill-dir>/scripts/codemap.py" trace "<feature_key 或 URL 片段>" --repo "<仓库路径>"
+# 3. 导出指定模块或接口的多跳调用树、全栈配对与库表（--json 输出结构化结果）
+python "<skill-dir>/scripts/codemap.py" trace "<feature_key 或 URL 片段>" --repo "<仓库路径>" [--json]
 
 # 4. 反向追踪改动爆炸半径（直达受影响后端接口与前端页面）
-python "<skill-dir>/scripts/codemap.py" impact "<符号名 或 文件::符号>" --repo "<仓库路径>" --depth 4
+python "<skill-dir>/scripts/codemap.py" impact "<符号名 或 文件::符号>" --repo "<仓库路径>" --depth 4 [--json]
 
-# 5. 检查图谱覆盖度与 Git 变更过期模块
-python "<skill-dir>/scripts/codemap.py" status "<仓库路径>"
+# 5. 检查图谱覆盖度、草稿文件与 Git 变更过期模块
+python "<skill-dir>/scripts/codemap.py" status "<仓库路径>" [--json]
 
-# 6. 校验 narrative/*.json 结构与源码文件/行号真实性（--strict 将警告视为失败）
+# 6. 校验 narrative/*.json 结构与源码文件/行号真实性（--strict 将警告与草稿视为失败）
 python "<skill-dir>/scripts/codemap.py" validate "<仓库路径>" [--strict] [--json]
 ```
 
@@ -174,14 +180,16 @@ python "<skill-dir>/scripts/codemap.py" validate "<仓库路径>" [--strict] [--
 ## 静态引擎支持的技术栈特性
 
 - **Python (FastAPI / Flask)**：`APIRouter(prefix, tags)`、全局 `api_prefix` 拼接、`Depends(...)` 依赖注入链路补充、仓储默认表名变量 + SQL/ORM 表读写提取、状态常量/Enum 识别。
-- **Java / Kotlin (Spring Boot + Maven 多模块 + MyBatis / JPA)**：多模块 `*/src/main/java` 源码根识别、包路径剥离前缀还原 `controller/service/mapper` 层、类级+方法级 `@RequestMapping` 拼接、`Service 接口 → ServiceImpl` 自动穿透桥接、`Mapper.xml` & `@TableName/@Table` 数据库表读写提取。
-- **Vue / React / TypeScript**：括号栈递归解析嵌套路由表（自动拼接父路由路径、识别空 `path: ''` 默认子页与菜单分组 `meta.title`）、axios/fetch 常量插值还原、入口向下可达性染色（自动把跨命名 API 模块和单页功能归入正确业务模块）。
+- **Java / Kotlin (Spring Boot + Maven 多模块 + MyBatis / JPA)**：多模块 `*/src/main/java` 源码根识别、包路径剥离前缀还原 `controller/service/mapper` 层、类级+方法级 `@RequestMapping(method = RequestMethod.*)` 拼接、Kotlin `fun`/`suspend fun` 与 Java 包级私有方法解析、`Service 接口 → ServiceImpl`（含 Kotlin `: Interface`）自动穿透桥接、`Mapper.xml` & `@TableName/@Table` 数据库表读写提取。
+- **TypeScript / JavaScript / Vue / React / NestJS**：括号栈递归解析嵌套对象路由（支持静态 ES `import`、`React.lazy` 与懒加载箭头函数）与 React Router JSX `<Route>` 树；axios & 原生 `fetch()` / `window.fetch()` 常量插值还原；NestJS `@Controller` + `@Get/@Post/@Put/@Delete/@Patch/@All` 后端路由提取；反引号 SQL 模板与 TypeORM `@Entity` 识别；入口向下可达性染色。
+- **Go**：Gin / Echo / Fiber 路由与 GORM `TableName()` 表名映射识别。
 - **Import 作用域门控剪枝**：拦截无导入路径支撑的跨文件同名函数误连（如 `run()`、`load()`、`startPolling()`），自动折叠 `_ok()`、`oper_log`、`asRecord()` 等通用横切噪音节点。
 
 ## 常见排障
 
 | 现象 | 处理 |
 |---|---|
+| 不确定本机缺什么工具或资产 | 运行 `python "<skill-dir>/scripts/codemap.py" doctor` 一键检查 Python / `uvx` / `git` / Node / Chrome 及打包模板文件 |
 | `uvx not found` | Windows 执行 `winget install astral-sh.uv`，macOS/Linux 执行 `curl -LsSf https://astral.sh/uv/install.sh | sh` 后重开终端 |
 | 某业务目录被默认排除 | 加 `--no-default-excludes` 或调整 `--exclude` |
 | 前后端没有自动配对 | 显式传入 `--frontend "<前端路径>" --backend "<后端路径>"` |
