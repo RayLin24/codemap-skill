@@ -186,7 +186,7 @@ DRIZZLE_TABLE = re.compile(
     r"\b(?:pgTable|mysqlTable|sqliteTable)\s*\(\s*[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`]",
 )
 MONGOOSE_MODEL = re.compile(
-    r"(?:\bmongoose\.model\s*(?:<[^>]*>)?\s*\(\s*[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`]|\bcollection\s*:\s*[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`])",
+    r"(?:\bmongoose\.model\s*(?:<[^>]*>)?\s*\(\s*[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`](?:\s*,\s*[^,\)]+\s*,\s*[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`])?|\bcollection\s*:\s*[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`])",
 )
 
 # External service / LLM / HTTP hints
@@ -295,7 +295,7 @@ def extract_sql_tables(text: str, *, strict_sql_context: bool = True, file_path:
                 tables[tbl].add("W")
 
     for m in MONGOOSE_MODEL.finditer(text):
-        raw_tbl = m.group(1) or m.group(2) or ""
+        raw_tbl = m.group(2) or m.group(3) or m.group(1) or ""
         tbl = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", raw_tbl).lower()
         if _is_valid_table(tbl):
             tables[tbl].add("R")
@@ -1187,18 +1187,30 @@ def _extract_nextjs_routes(rel_file: str, text: str) -> list[dict[str, Any]]:
 
 
 def _extract_go_routes(text: str) -> list[dict[str, Any]]:
-    """Extract Go Gin/Echo/Fiber/Chi/net-http routes with Group() prefix resolution."""
+    """Extract Go Gin/Echo/Fiber/Chi/net-http routes with Group() and Chi Route() prefix resolution."""
     group_prefixes: dict[str, str] = {}
     for gm in GO_GROUP.finditer(text):
         var_name, parent_var, pfx = gm.group(1), gm.group(2), gm.group(3)
         parent_pfx = group_prefixes.get(parent_var, "")
         group_prefixes[var_name] = join_url_path(parent_pfx, pfx)
 
+    # Track Chi callback route blocks: r.Route("/admin", func(sub chi.Router) { ... })
+    route_blocks: list[tuple[int, int, str]] = []
+    for rm in re.finditer(r"\b([A-Za-z_]\w*)\.Route\s*\(\s*\"([^\"]+)\"\s*,\s*func\s*\([^)]*\)\s*\{", text):
+        brace_open = rm.end() - 1
+        brace_close = _find_matching(text, brace_open, "{", "}")
+        if brace_close != -1:
+            parent_pfx = group_prefixes.get(rm.group(1), "")
+            route_blocks.append((brace_open, brace_close, join_url_path(parent_pfx, rm.group(2))))
+
     found: list[dict[str, Any]] = []
     for m in GO_ENDPOINT.finditer(text):
         obj_name, raw_method, raw_path, raw_handler = m.group(1), m.group(2), m.group(3), m.group(4)
         meth = "ANY" if raw_method in ("Handle", "HandleFunc") else raw_method.upper()
         pfx = group_prefixes.get(obj_name, "")
+        for b_start, b_end, b_pfx in route_blocks:
+            if b_start < m.start() < b_end:
+                pfx = join_url_path(b_pfx, pfx) if pfx else b_pfx
         ep_path = join_url_path(pfx, raw_path) if pfx else raw_path
         found.append(
             {

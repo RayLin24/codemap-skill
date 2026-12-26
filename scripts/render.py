@@ -330,6 +330,13 @@ def _collect_unified_view(
             "stale_features": len(stale_set),
         }
 
+    features_list.sort(
+        key=lambda f: (
+            -int(f.get("file_count") or 0),
+            -int(f.get("entry_count") or 0),
+            str(f.get("key") or ""),
+        )
+    )
     smells.sort(key=lambda s: (str(s.get("kind") or ""), str(s.get("title") or ""), str(s.get("detail") or "")))
     all_tables = [
         {"name": k, "features": sorted(v["features"]), "ops": "/".join(sorted(v["ops"])) or "R/W", "desc": v["desc"]}
