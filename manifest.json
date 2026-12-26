@@ -19,6 +19,7 @@
     "THIRD_PARTY_NOTICES.md",
     "manifest.json",
     "scripts/codemap.py",
+    "scripts/config.py",
     "scripts/callgraph.py",
     "scripts/extractors.py",
     "scripts/render.py",
