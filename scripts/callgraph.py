@@ -77,7 +77,9 @@ NAME_SUFFIXES = [
     "_repository", "_repo", "_services", "_service", "_router", "_routes",
     "_route", "_api", "_controller", "_schemas", "_schema", "_models",
     "_model", "_store", "_view", "_page", "_dto", "_dao", "_mapper",
-    "_handlers", "_handler", "_impl", "_vo", "_po",
+    "_handlers", "_handler", "_impl", "_vo", "_po", "_module", "_guard",
+    "_pipe", "_resolver", "_hook", "_composable", "_middleware", "_client",
+    "_provider",
 ]
 
 # Cross-cutting / noisy helper symbols folded by default in business call trees
@@ -262,24 +264,36 @@ def layer_of(path: str, root: str) -> tuple[str, list[str]]:
 
 def classify_layer_role(layer_name: str, file_path: str) -> str:
     """Classify a layer or file into canonical architectural swimlane roles."""
-    low = (layer_name + " " + file_path).lower()
-    if any(k in low for k in ("views/", "pages/", "/views", "/pages", ".vue", ".tsx", ".jsx", "router/", "routes")):
+    fp = file_path.replace("\\", "/").lower()
+    low = (layer_name + " " + fp).lower()
+    # Next.js App/Pages API routes are backend API handlers even when under pages/api/
+    if re.search(r"(?:^|/)(?:app|pages)/api/", fp):
+        return "api"
+    if any(k in fp for k in (".controller.", ".resolver.")):
+        return "api"
+    if ".repository." in fp or ".dao." in fp or ".mapper." in fp:
+        return "db"
+    if ".service." in fp:
+        return "service"
+    if ".entity." in fp or ".model." in fp:
+        return "domain"
+    if any(k in low for k in ("views/", "pages/", "/views", "/pages", ".vue", ".tsx", ".jsx", ".svelte", "router/", "routes")):
         if "/api/" in low or "api/modules" in low:
             return "fe_api"
-        if "/types/" in low or "/stores/" in low or "/composables/" in low or "/utils/" in low:
+        if "/types/" in low or "/stores/" in low or "/composables/" in low or "/hooks/" in low or "/utils/" in low:
             return "fe_support"
         return "frontend"
     if any(k in low for k in ("api/modules", "src/api", "/api/client")):
         return "fe_api"
-    if any(k in low for k in ("controller", "/routes", "api/v1", "api/routes", "endpoints", "handlers")):
+    if any(k in low for k in ("controller", "/routes", "api/v1", "api/routes", "endpoints", "handlers", "internal/handler", "cmd/")):
         return "api"
-    if any(k in low for k in ("repositories", "repository", "/dao", "/mapper", "kingbase", "mysql", "postgres")):
+    if any(k in low for k in ("repositories", "repository", "/dao", "/mapper", "/repo/", "internal/repo", "kingbase", "mysql", "postgres")):
         return "db"
     if any(k in low for k in ("providers", "clients", "external", "llm", "ocr", "asr", "storage")):
         return "external"
     if any(k in low for k in ("domain", "entities", "entity", "models", "enums", "pricing", "rules", "layout/engine")):
         return "domain"
-    if any(k in low for k in ("services", "service", "workflows", "orchestrat")):
+    if any(k in low for k in ("services", "service", "workflows", "orchestrat", "usecase")):
         return "service"
     return "core"
 
@@ -321,7 +335,10 @@ def module_for(path: str, modules: list[str]) -> str | None:
     return best
 
 
-def normalize_url_template(url: str, strip_prefixes: tuple[str, ...] = ("/api/v1", "/api/v2", "/api")) -> str:
+def normalize_url_template(
+    url: str,
+    strip_prefixes: tuple[str, ...] = ("/api/v1", "/api/v2", "/api/v3", "/api"),
+) -> str:
     """Normalize HTTP URL paths so frontend `${taskId}` and backend `{task_id}` match."""
     u = (url or "").strip()
     if not u:
@@ -329,10 +346,13 @@ def normalize_url_template(url: str, strip_prefixes: tuple[str, ...] = ("/api/v1
     # Strip query string and protocol/host
     u = u.split("?", 1)[0].split("#", 1)[0]
     u = re.sub(r"^https?://[^/]+", "", u)
-    # Normalize template expressions: ${...}, {id}, :id -> /{param}
+    # Normalize template expressions: ${...}, {id}, <int:id>, [id], [...slug], :id, *slug -> {param}
     u = re.sub(r"\$\{[^}]+\}", "{param}", u)
     u = re.sub(r"\{[^}]+\}", "{param}", u)
+    u = re.sub(r"<(?:[A-Za-z_]\w*:)?[A-Za-z_]\w*>", "{param}", u)
+    u = re.sub(r"\[\[\.\.\.[^\]]+\]\]|\[\.\.\.[^\]]+\]|\[[^\]/]+\]", "{param}", u)
     u = re.sub(r"/:([A-Za-z_]\w*)", "/{param}", u)
+    u = re.sub(r"/\*([A-Za-z_]\w*)", "/{param}", u)
     # Normalize multiple slashes and trailing slash
     u = re.sub(r"/{2,}", "/", u)
     if not u.startswith("/"):
@@ -469,15 +489,56 @@ def git_changed_files_since(repo: Path, prev_commit: str) -> list[str]:
     return sorted(changed)
 
 
+def _looks_like_backend_dir(d: Path) -> bool:
+    name = d.name.lower()
+    if any(
+        (d / marker).exists()
+        for marker in ("pyproject.toml", "pom.xml", "build.gradle", "build.gradle.kts", "requirements.txt", "go.mod", "Cargo.toml", "manage.py")
+    ):
+        return True
+    if re.search(r"(-api|-backend|-server|^api$|^backend$|^server$)", name):
+        return True
+    pkg = d / "package.json"
+    if pkg.is_file():
+        try:
+            txt = pkg.read_text(encoding="utf-8", errors="replace")
+            if any(k in txt for k in ('"@nestjs/core"', '"express"', '"fastify"', '"hono"', '"koa"')):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _looks_like_frontend_dir(d: Path) -> bool:
+    if not (d / "package.json").exists():
+        return False
+    if any((d / m).exists() for m in ("pyproject.toml", "pom.xml", "build.gradle", "build.gradle.kts", "go.mod", "Cargo.toml")):
+        return False
+    return not re.search(r"(-api|-backend|-server|^api$|^backend$|^server$)", d.name.lower())
+
+
 def detect_sibling_pair(repo: Path) -> tuple[Path | None, Path | None]:
-    """Auto-detect paired (frontend_repo, backend_repo) in same workspace or parent dir."""
+    """Auto-detect paired (frontend_repo, backend_repo) in same workspace, monorepo apps/, or parent dir."""
     name = repo.name.lower()
-    # Case 1: repo itself is a parent workspace containing paired subdirs
-    subdirs = [d for d in repo.iterdir() if d.is_dir() and not d.name.startswith(".")]
-    fe_sub = next((d for d in subdirs if re.search(r"(-web|-frontend|-ui|-admin|^frontend$|^web$)", d.name.lower())), None)
-    be_sub = next((d for d in subdirs if re.search(r"(-api|-backend|-server|^backend$|^server$)", d.name.lower())), None)
-    if fe_sub and be_sub and (fe_sub / "package.json").exists():
-        return fe_sub.resolve(), be_sub.resolve()
+
+    def _pair_under(container: Path) -> tuple[Path | None, Path | None]:
+        subdirs = [d for d in container.iterdir() if d.is_dir() and not d.name.startswith(".")]
+        fe_sub = next((d for d in subdirs if re.search(r"(-web|-frontend|-ui|-admin|^frontend$|^web$)", d.name.lower()) and _looks_like_frontend_dir(d)), None)
+        be_sub = next((d for d in subdirs if d != fe_sub and re.search(r"(-api|-backend|-server|^api$|^backend$|^server$)", d.name.lower()) and _looks_like_backend_dir(d)), None)
+        if fe_sub and be_sub:
+            return fe_sub.resolve(), be_sub.resolve()
+        return None, None
+
+    # Case 1: repo itself is a parent workspace or monorepo (including apps/ or packages/)
+    fe_sub, be_sub = _pair_under(repo)
+    if fe_sub and be_sub:
+        return fe_sub, be_sub
+    for mono_dir in ("apps", "packages"):
+        sub = repo / mono_dir
+        if sub.is_dir():
+            fe_sub, be_sub = _pair_under(sub)
+            if fe_sub and be_sub:
+                return fe_sub, be_sub
 
     # Case 2: repo is inside a parent directory alongside its sibling
     parent = repo.parent
@@ -485,16 +546,14 @@ def detect_sibling_pair(repo: Path) -> tuple[Path | None, Path | None]:
         return None, None
     siblings = [d for d in parent.iterdir() if d.is_dir() and d.resolve() != repo.resolve() and not d.name.startswith(".")]
 
-    # Determine if current repo is frontend or backend
-    is_fe = (repo / "package.json").exists() and not (repo / "pyproject.toml").exists() and not (repo / "pom.xml").exists()
-    is_be = (repo / "pyproject.toml").exists() or (repo / "pom.xml").exists() or (repo / "requirements.txt").exists() or (repo / "go.mod").exists() or bool(re.search(r"(-api|-backend|-server)$", name))
+    is_fe = _looks_like_frontend_dir(repo)
+    is_be = _looks_like_backend_dir(repo)
 
     if is_be and not is_fe:
-        # Match stem like my-app-api -> my-app-web
         stem = re.sub(r"(-api|-backend|-server)$", "", name)
         for sib in siblings:
             sn = sib.name.lower()
-            if (sib / "package.json").exists() and (
+            if _looks_like_frontend_dir(sib) and (
                 (stem and sn.startswith(stem)) or re.search(r"(-web|-frontend|-ui|-admin|^web$|^frontend$)", sn)
             ):
                 return sib.resolve(), repo.resolve()
@@ -502,8 +561,8 @@ def detect_sibling_pair(repo: Path) -> tuple[Path | None, Path | None]:
         stem = re.sub(r"(-web|-frontend|-ui|-admin)$", "", name)
         for sib in siblings:
             sn = sib.name.lower()
-            if ((sib / "pyproject.toml").exists() or (sib / "pom.xml").exists() or (sib / "go.mod").exists() or re.search(r"(-api|-backend|-server)$", sn)) and (
-                (stem and sn.startswith(stem)) or re.search(r"(-api|-backend|-server|^api$|^backend$)", sn)
+            if _looks_like_backend_dir(sib) and (
+                (stem and sn.startswith(stem)) or re.search(r"(-api|-backend|-server|^api$|^backend$|^server$)", sn)
             ):
                 return repo.resolve(), sib.resolve()
 
@@ -530,8 +589,8 @@ def _build_import_reachability(
             direct_imports[sf].add(tf)
             if rel == "re_exports":
                 re_exports[sf].add(tf)
-            # Python __init__.py or TS index.ts often re-export submodules via imports_from
-            if Path(sf).name in ("__init__.py", "index.ts", "index.js"):
+            # Python __init__.py or JS/TS/React index barrel files often re-export submodules via imports_from
+            if Path(sf).name in ("__init__.py", "index.ts", "index.js", "index.tsx", "index.jsx", "index.mjs"):
                 re_exports[sf].add(tf)
 
     # Expand 2-hop through re-export barrels (e.g. routes -> services/__init__.py -> services/foo.py)
@@ -632,9 +691,12 @@ def analyze_single_repo(
             t_lbl = (t.get("label") or "").strip().rstrip("()").lstrip(".")
             same_dir = Path(sf).parent == Path(tf).parent
             has_import = tf in import_reach.get(sf, set())
-            # Also allow Java same-package calls (no import needed in Java)
-            is_java_same_pkg = sf.endswith(".java") and tf.endswith(".java") and same_dir
-            if not has_import and not is_java_same_pkg:
+            # Allow Java/Kotlin and Go same-directory package calls (no explicit import needed)
+            is_same_pkg = same_dir and (
+                (sf.endswith((".java", ".kt")) and tf.endswith((".java", ".kt")))
+                or (sf.endswith(".go") and tf.endswith(".go"))
+            )
+            if not has_import and not is_same_pkg:
                 # Reject inferred or ambiguous cross-file calls without import path
                 if conf == "INFERRED" or t_lbl in AMBIGUOUS_FUNC_NAMES or not same_dir:
                     pruned_ghost_count += 1
@@ -696,7 +758,11 @@ def analyze_single_repo(
     for f in in_roots:
         root = next(r for r in roots if not r or f.startswith(r + "/"))
         lyr, _ = layer_of(f, root)
-        file_layer[f] = f"{root}/{lyr}" if (root and not root.endswith("src/main/java") and lyr != "(根目录)") else lyr
+        file_layer[f] = (
+            f"{root}/{lyr}"
+            if (root and not root.endswith(("src/main/java", "src/main/kotlin")) and lyr != "(根目录)")
+            else lyr
+        )
 
     # Feature detection: Combine cross-layer naming + Entry-driven single-page / standalone feature rescue!
     layers_by_name: dict[str, set[str]] = defaultdict(set)
@@ -1020,7 +1086,7 @@ def analyze_single_repo(
 
     layer_stats = group_stats(file_layer)
 
-    # Detect architectural smells (circular dependencies, god files > 500 symbols/edges, orphan files)
+    # Detect architectural smells (circular dependencies, cyclic layers, god files)
     smells: list[dict[str, str]] = []
     # 1. Mutual feature dependencies
     seen_pairs: set[tuple[str, str]] = set()
@@ -1037,7 +1103,22 @@ def analyze_single_repo(
                             "detail": f"{fa}→{fb}（{cnt}条），{fb}→{fa}（{feature_stats[fb]['depends_on'][fa]}条）",
                         }
                     )
-    # 2. Oversized files (by symbol count)
+    # 2. Cyclic architectural layers
+    seen_layer_pairs: set[tuple[str, str]] = set()
+    for la, lsa in layer_stats.items():
+        for lb, cnt in lsa["depends_on"].items():
+            if lb in layer_stats and la in layer_stats[lb]["depends_on"]:
+                lpair = tuple(sorted((la, lb)))
+                if lpair not in seen_layer_pairs:
+                    seen_layer_pairs.add(lpair)
+                    smells.append(
+                        {
+                            "kind": "circular_layer",
+                            "title": f"架构分层循环依赖：{la} ↔ {lb}",
+                            "detail": f"{la}→{lb}（{cnt}条），{lb}→{la}（{layer_stats[lb]['depends_on'][la]}条）",
+                        }
+                    )
+    # 3. Oversized files (by symbol count)
     big_files = sorted(((len(syms), f) for f, syms in symbols_by_file.items()), reverse=True)[:5]
     for cnt, bf in big_files:
         if cnt >= 60:
@@ -1075,16 +1156,24 @@ def analyze_single_repo(
     }
 
 
+def _strip_proxy_prefix(norm_path: str) -> str:
+    """Strip common reverse-proxy gateway prefixes (/proxy, /gateway, /backend, /server, /service)."""
+    stripped = re.sub(r"^/(?:proxy|gateway|backend|server|service)(?=/)", "", norm_path)
+    return normalize_url_template(stripped) if stripped != norm_path else ""
+
+
 def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> dict[str, Any]:
     """Match Frontend API calls to Backend API endpoints and build unified full-stack features."""
     # Index backend API endpoints by normalized path & (method, norm_path)
     be_by_method_path: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     be_by_path: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    total_be_apis = 0
 
     for fkey, fstat in be_data["features"].items():
         for ch in fstat.get("call_chains", []):
             if ch["kind"] != "api":
                 continue
+            total_be_apis += 1
             item = {**ch, "be_feature": fkey}
             np = ch["norm_path"]
             be_by_method_path[(ch.get("method", "").upper(), np)].append(item)
@@ -1095,6 +1184,7 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
         for e in mstat.get("entries", []):
             if e.get("kind") != "api":
                 continue
+            total_be_apis += 1
             np = normalize_url_template(e.get("full_path") or e.get("path", ""))
             item = {
                 "kind": "api",
@@ -1115,16 +1205,33 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
 
     matched_links: list[dict[str, Any]] = []
     fe_to_be_feature_votes: dict[str, Counter[str]] = defaultdict(Counter)
+    unmatched_fe_calls = 0
+
+    def _lookup_backend(method: str, candidate_path: str) -> list[dict[str, Any]] | None:
+        if method and method != "ANY":
+            cands = be_by_method_path.get((method, candidate_path))
+            if cands:
+                return cands
+            # Only fall back to wildcard-method backend routes (ANY), never a conflicting HTTP verb
+            return be_by_method_path.get(("ANY", candidate_path))
+        return be_by_path.get(candidate_path)
 
     def match_call(fe_feat: str, call_entry: dict[str, Any]) -> None:
+        nonlocal unmatched_fe_calls
         np = normalize_url_template(call_entry.get("path", ""))
         if not np:
             return
         method = (call_entry.get("method") or "").upper()
-        cands = be_by_method_path.get((method, np)) if method else None
+        cands = _lookup_backend(method, np)
+        matched_np = np
         if not cands:
-            cands = be_by_path.get(np)
+            alt_np = _strip_proxy_prefix(np)
+            if alt_np and alt_np != np and len([s for s in alt_np.split("/") if s]) >= 1:
+                cands = _lookup_backend(method, alt_np)
+                if cands:
+                    matched_np = alt_np
         if not cands:
+            unmatched_fe_calls += 1
             return
         be_ep = cands[0]
         matched_links.append(
@@ -1135,7 +1242,7 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
                 "fe_handler": call_entry.get("handler", ""),
                 "method": method or be_ep.get("method", ""),
                 "fe_url": call_entry.get("path", ""),
-                "norm_path": np,
+                "norm_path": matched_np,
                 "be_feature": be_ep["be_feature"],
                 "be_path": be_ep.get("full_path") or be_ep.get("path", ""),
                 "be_file": be_ep.get("file", ""),
@@ -1167,6 +1274,9 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
         if sig not in seen_lk:
             seen_lk.add(sig)
             dedup_links.append(lk)
+
+    matched_be_keys = {(lk["be_file"], lk["be_line"], lk["method"]) for lk in dedup_links}
+    unmatched_be_apis = max(0, total_be_apis - len(matched_be_keys))
 
     # Map unified fullstack features: pair FE feature <-> BE feature by route votes or normalized name
     feature_pairs: dict[str, dict[str, Any]] = {}
@@ -1251,6 +1361,8 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
         "frontend": fe_data,
         "backend": be_data,
         "matched_route_count": len(dedup_links),
+        "unmatched_fe_calls_count": unmatched_fe_calls,
+        "unmatched_be_apis_count": unmatched_be_apis,
         "matched_links": dedup_links,
         "unified_features": dict(
             sorted(
@@ -1292,7 +1404,12 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
             continue
         sf = (s.get("source_file") or "").replace("\\", "/")
         tf = (t.get("source_file") or "").replace("\\", "/")
-        if rel in CALL_RELATIONS and sf and tf and sf != tf and tf not in import_reach.get(sf, set()):
+        same_dir = bool(sf and tf and Path(sf).parent == Path(tf).parent)
+        is_same_pkg = same_dir and (
+            (sf.endswith((".java", ".kt")) and tf.endswith((".java", ".kt")))
+            or (sf.endswith(".go") and tf.endswith(".go"))
+        )
+        if rel in CALL_RELATIONS and sf and tf and sf != tf and not is_same_pkg and tf not in import_reach.get(sf, set()):
             if (e.get("confidence") or "").upper() == "INFERRED" or (t.get("label") or "").strip().rstrip("()") in AMBIGUOUS_FUNC_NAMES:
                 continue
         rev[e["target"]].append((e["source"], rel))
@@ -1302,6 +1419,10 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
     for sid in seeds:
         visited[sid] = 0
     impacted_files: set[str] = set()
+    for sid in seeds:
+        ssf = (nodes[sid].get("source_file") or "").replace("\\", "/")
+        if ssf:
+            impacted_files.add(ssf)
     impacted_symbols: list[dict[str, Any]] = []
 
     while q:
@@ -1327,10 +1448,12 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
                 )
             q.append((nxt, d + 1))
 
-    # Map impacted files & exact handlers -> features, backend APIs, and matched frontend pages
+    # Map impacted files & exact handlers -> features, backend APIs, matched frontend pages, and DB tables
     impacted_features: set[str] = set()
     impacted_apis: list[dict[str, Any]] = []
+    seen_api_sigs: set[tuple[str, str, str, str, int]] = set()
     impacted_pages: list[dict[str, Any]] = []
+    impacted_tables: dict[str, set[str]] = defaultdict(set)
     impacted_handlers_by_file: dict[str, set[str]] = defaultdict(set)
     for sy in impacted_symbols:
         if sy["relation"] in CALL_RELATIONS and sy["file"] and sy["symbol"]:
@@ -1348,11 +1471,20 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
             if f2f.get(f):
                 impacted_features.add(f2f[f])
         for fkey, fstat in rdata.get("features", {}).items():
+            if fkey in impacted_features:
+                for tbl, ops in (fstat.get("tables") or {}).items():
+                    impacted_tables[tbl].update(ops)
             for ch in fstat.get("call_chains", []):
                 if ch["kind"] == "api" and ch["file"] in impacted_files:
                     exact_handlers = impacted_handlers_by_file.get(ch["file"])
                     if exact_handlers and ch.get("handler") and ch["handler"] not in exact_handlers:
                         continue
+                    sig = (fkey, ch["method"], ch["full_path"], ch["file"], int(ch.get("line") or 0))
+                    if sig in seen_api_sigs:
+                        continue
+                    seen_api_sigs.add(sig)
+                    for tbl, ops in (ch.get("tables") or {}).items():
+                        impacted_tables[tbl].update(ops)
                     impacted_apis.append({"feature": fkey, "method": ch["method"], "path": ch["full_path"], "handler": ch.get("handler", ""), "file": ch["file"], "line": ch["line"]})
                 elif ch["kind"] == "page" and ch["file"] in impacted_files:
                     impacted_pages.append({"feature": fkey, "path": ch["path"], "title": ch["title"], "file": ch["file"]})
@@ -1403,5 +1535,6 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
         "impacted_features": sorted(impacted_features),
         "impacted_apis": impacted_apis[:30],
         "impacted_pages": impacted_pages[:20],
+        "impacted_tables": {t: sorted(ops) for t, ops in sorted(impacted_tables.items())},
         "impacted_symbols": sorted(impacted_symbols, key=lambda x: (x["depth"], x["file"]))[:60],
     }
