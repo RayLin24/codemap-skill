@@ -42,6 +42,7 @@ DEFAULT_EXCLUDES = [
 SOURCE_ROOT_CANDIDATES = [
     "src", "app", "lib", "server", "backend", "frontend",
     "packages", "apps", "internal", "pkg", "cmd",
+    "Controllers", "Services", "Repositories", "Models", "routes", "config",
 ]
 
 DEP_RELATIONS = {
@@ -70,7 +71,7 @@ GENERIC_NAMES = {
     "static", "templates", "template", "mappers", "mapper", "entity",
     "entities", "controller", "controllers", "dao", "impl", "vo", "po",
     "java", "kotlin", "resources", "com", "cn", "org", "net", "io",
-    "v1", "v2", "agent", "system",
+    "v1", "v2", "agent", "system", "http", "graphql", "resolvers", "resolver",
 }
 
 NAME_SUFFIXES = [
@@ -79,7 +80,8 @@ NAME_SUFFIXES = [
     "_model", "_store", "_view", "_page", "_dto", "_dao", "_mapper",
     "_handlers", "_handler", "_impl", "_vo", "_po", "_module", "_guard",
     "_pipe", "_resolver", "_hook", "_composable", "_middleware", "_client",
-    "_provider",
+    "_provider", "_worker", "_job", "_task", "_consumer", "_listener",
+    "_graphql", "_gql", "_viewset", "_serializer", "_usecase",
 ]
 
 # Cross-cutting / noisy helper symbols folded by default in business call trees
@@ -296,15 +298,21 @@ def classify_layer_role(layer_name: str, file_path: str) -> str:
     # Next.js App/Pages API routes are backend API handlers even when under pages/api/
     if re.search(r"(?:^|/)(?:app|pages)/api/", fp):
         return "api"
-    if any(k in fp for k in (".controller.", ".resolver.")):
+    if fp.endswith((".graphql", ".gql")):
         return "api"
-    if ".repository." in fp or ".dao." in fp or ".mapper." in fp:
+    if any(k in fp for k in (".controller.", ".resolver.", "_controller.rb", "controller.php", "controller.cs")):
+        return "api"
+    if any(k in fp for k in (".repository.", ".dao.", ".mapper.", "repository.cs", "repository.php", "repository.rs")):
         return "db"
-    if ".service." in fp:
+    if any(k in fp for k in (".service.", "service.cs", "service.php", "service.rs")):
         return "service"
-    if ".entity." in fp or ".model." in fp:
+    if any(k in fp for k in (".entity.", ".model.", ".prisma")):
         return "domain"
+    if any(k in fp for k in ("/jobs/", "/workers/", "/tasks/", "_job.rb", "_worker.py", "worker.ts", "consumer.py")):
+        return "service"
     if any(k in low for k in ("views/", "pages/", "/views", "/pages", ".vue", ".tsx", ".jsx", ".svelte", "router/", "routes")):
+        if fp.endswith((".rs", ".rb", ".php", ".cs", ".go", ".py", ".java", ".kt")):
+            return "api"
         if "/api/" in low or "api/modules" in low:
             return "fe_api"
         if "/types/" in low or "/stores/" in low or "/composables/" in low or "/hooks/" in low or "/utils/" in low:
@@ -312,9 +320,9 @@ def classify_layer_role(layer_name: str, file_path: str) -> str:
         return "frontend"
     if any(k in low for k in ("api/modules", "src/api", "/api/client")):
         return "fe_api"
-    if any(k in low for k in ("controller", "/routes", "api/v1", "api/routes", "endpoints", "handlers", "internal/handler", "cmd/")):
+    if any(k in low for k in ("controller", "/routes", "api/v1", "api/routes", "endpoints", "handlers", "internal/handler", "cmd/", "graphql", "resolvers")):
         return "api"
-    if any(k in low for k in ("repositories", "repository", "/dao", "/mapper", "/repo/", "internal/repo", "kingbase", "mysql", "postgres")):
+    if any(k in low for k in ("repositories", "repository", "/dao", "/mapper", "/repo/", "internal/repo", "kingbase", "mysql", "postgres", "migrations", "db/")):
         return "db"
     if any(k in low for k in ("providers", "clients", "external", "llm", "ocr", "asr", "storage")):
         return "external"
@@ -373,12 +381,12 @@ def normalize_url_template(
     # Strip query string and protocol/host
     u = u.split("?", 1)[0].split("#", 1)[0]
     u = re.sub(r"^https?://[^/]+", "", u)
-    # Normalize template expressions: ${...}, {id}, <int:id>, [id], [...slug], :id, *slug -> {param}
+    # Normalize template expressions: ${...}, {id}, {id:int}, <int:id>, [id], [...slug], :id(\d+), :id, *slug -> {param}
     u = re.sub(r"\$\{[^}]+\}", "{param}", u)
     u = re.sub(r"\{[^}]+\}", "{param}", u)
     u = re.sub(r"<(?:[A-Za-z_]\w*:)?[A-Za-z_]\w*>", "{param}", u)
     u = re.sub(r"\[\[\.\.\.[^\]]+\]\]|\[\.\.\.[^\]]+\]|\[[^\]/]+\]", "{param}", u)
-    u = re.sub(r"/:([A-Za-z_]\w*)", "/{param}", u)
+    u = re.sub(r"/:([A-Za-z_]\w*)(?:\([^)]*\))?\??", "/{param}", u)
     u = re.sub(r"/\*([A-Za-z_]\w*)", "/{param}", u)
     # Normalize multiple slashes and trailing slash
     u = re.sub(r"/{2,}", "/", u)
@@ -516,12 +524,30 @@ def git_changed_files_since(repo: Path, prev_commit: str) -> list[str]:
     return sorted(changed)
 
 
+_BACKEND_MARKER_FILES = (
+    "pyproject.toml",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "requirements.txt",
+    "go.mod",
+    "Cargo.toml",
+    "manage.py",
+    "Gemfile",
+    "composer.json",
+)
+
+
+def _has_dotnet_project(d: Path) -> bool:
+    try:
+        return any(p.suffix.lower() in (".csproj", ".sln") for p in d.iterdir() if p.is_file())
+    except OSError:
+        return False
+
+
 def _looks_like_backend_dir(d: Path) -> bool:
     name = d.name.lower()
-    if any(
-        (d / marker).exists()
-        for marker in ("pyproject.toml", "pom.xml", "build.gradle", "build.gradle.kts", "requirements.txt", "go.mod", "Cargo.toml", "manage.py")
-    ):
+    if any((d / marker).exists() for marker in _BACKEND_MARKER_FILES) or _has_dotnet_project(d):
         return True
     if re.search(r"(-api|-backend|-server|^api$|^backend$|^server$)", name):
         return True
@@ -539,7 +565,7 @@ def _looks_like_backend_dir(d: Path) -> bool:
 def _looks_like_frontend_dir(d: Path) -> bool:
     if not (d / "package.json").exists():
         return False
-    if any((d / m).exists() for m in ("pyproject.toml", "pom.xml", "build.gradle", "build.gradle.kts", "go.mod", "Cargo.toml")):
+    if any((d / m).exists() for m in _BACKEND_MARKER_FILES) or _has_dotnet_project(d):
         return False
     return not re.search(r"(-api|-backend|-server|^api$|^backend$|^server$)", d.name.lower())
 
@@ -637,6 +663,109 @@ def _build_import_reachability(
     return direct_imports, reachable
 
 
+def _tree_max_depth(tree: dict[str, Any] | None) -> int:
+    """Return maximum call depth of a traced Entry-to-Sink tree (root = 0)."""
+    if not isinstance(tree, dict):
+        return 0
+    children = [ch for ch in (tree.get("children") or []) if not ch.get("folded")]
+    if not children:
+        return 0
+    return 1 + max(_tree_max_depth(ch) for ch in children)
+
+
+def _is_same_package_call(sf: str, tf: str) -> bool:
+    """Allow implicit same-directory calls for languages with directory/package scoping."""
+    if not sf or not tf or sf == tf or Path(sf).parent != Path(tf).parent:
+        return False
+    for exts in ((".java", ".kt"), (".go",), (".cs",), (".rs",), (".php",)):
+        if sf.endswith(exts) and tf.endswith(exts):
+            return True
+    return False
+
+
+def compute_health_score(codemap_data: dict[str, Any]) -> dict[str, Any]:
+    """Compute a deterministic 0-100 Architecture Health Score with category breakdown."""
+    is_fs = codemap_data.get("mode") == "fullstack"
+    if is_fs:
+        smells = list((codemap_data.get("backend") or {}).get("smells") or []) + list(
+            (codemap_data.get("frontend") or {}).get("smells") or []
+        )
+        feats = codemap_data.get("unified_features") or {}
+    else:
+        smells = list(codemap_data.get("smells") or [])
+        feats = codemap_data.get("features") or {}
+
+    # 1. Smell penalties (max -45)
+    smell_weights = {
+        "circular_layer": 12,
+        "circular_dep": 8,
+        "god_file": 6,
+        "god_feature": 6,
+        "deep_call_chain": 5,
+    }
+    smell_penalty = 0
+    smell_counts: Counter[str] = Counter()
+    for sm in smells:
+        k = str(sm.get("kind") or "other")
+        smell_counts[k] += 1
+        smell_penalty += smell_weights.get(k, 4)
+    smell_penalty = min(45, smell_penalty)
+
+    # 2. Coupling penalty: average high-fan-out/fan-in features (max -20)
+    high_coupled = 0
+    max_depth_seen = 0
+    for f in feats.values():
+        c = f.get("coupling") or {}
+        fan_in = int(c.get("fan_in", len(f.get("used_by") or {})))
+        fan_out = int(c.get("fan_out", len(f.get("depends_on") or {})))
+        if fan_in + fan_out >= 8:
+            high_coupled += 1
+        max_depth_seen = max(max_depth_seen, int(c.get("max_call_depth", 0)))
+    coupling_penalty = min(20, high_coupled * 5)
+
+    # 3. Call depth penalty (max -15)
+    depth_penalty = 0
+    if max_depth_seen >= 7:
+        depth_penalty = min(15, (max_depth_seen - 5) * 4)
+
+    # 4. Full-stack route alignment penalty (max -20, fullstack mode only)
+    link_penalty = 0
+    if is_fs:
+        matched = int(codemap_data.get("matched_route_count") or 0)
+        un_fe = int(codemap_data.get("unmatched_fe_calls_count") or 0)
+        total_fe = matched + un_fe
+        if total_fe > 0:
+            unmatched_ratio = un_fe / total_fe
+            link_penalty = min(20, int(round(unmatched_ratio * 20)))
+
+    score = max(0, min(100, 100 - smell_penalty - coupling_penalty - depth_penalty - link_penalty))
+    grade = "A" if score >= 85 else ("B" if score >= 70 else ("C" if score >= 55 else "D"))
+    notes: list[str] = []
+    if smell_counts.get("circular_layer"):
+        notes.append(f"存在 {smell_counts['circular_layer']} 处跨层循环依赖")
+    if smell_counts.get("circular_dep"):
+        notes.append(f"存在 {smell_counts['circular_dep']} 处模块双向依赖")
+    if smell_counts.get("god_file"):
+        notes.append(f"存在 {smell_counts['god_file']} 个超大单文件（>=60 符号）")
+    if smell_counts.get("deep_call_chain"):
+        notes.append(f"存在 {smell_counts['deep_call_chain']} 条深调用链（>=6 跳）")
+    if not notes:
+        notes.append("分层边界与调用深度整体健康")
+
+    return {
+        "score": score,
+        "grade": grade,
+        "breakdown": {
+            "smells_deduction": smell_penalty,
+            "coupling_deduction": coupling_penalty,
+            "depth_deduction": depth_penalty,
+            "linking_deduction": link_penalty,
+        },
+        "max_call_depth": max_depth_seen,
+        "notes": notes,
+    }
+
+
 def analyze_single_repo(
     repo: Path,
     graph_dir: Path,
@@ -644,8 +773,25 @@ def analyze_single_repo(
     max_files: int = 40,
     excludes: list[str],
     repo_role: str = "auto",
+    project_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Aggregate pruned graph, call trees, features, DB tables, and layers for one repo."""
+    """Aggregate pruned graph, call trees, features, DB tables, coupling, health score, and layers for one repo."""
+    cfg = project_config or {}
+    extra_noise = {str(x).strip().lower() for x in (cfg.get("noise_symbols") or []) if str(x).strip()}
+    feature_aliases: dict[str, str] = {
+        str(k).strip().lower(): str(v).strip().lower()
+        for k, v in (cfg.get("feature_aliases") or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+    config_menu_groups: dict[str, str] = {
+        str(k).strip().lower(): str(v).strip()
+        for k, v in (cfg.get("menu_groups") or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+
+    def is_noise_sym(lbl: str) -> bool:
+        return bool(NOISE_SYMBOL_RE.match(lbl)) or lbl.lower() in extra_noise
+
     graph_path = graph_dir / "graph.json"
     graph = json.loads(graph_path.read_text(encoding="utf-8"))
     nodes: dict[str, dict[str, Any]] = {n["id"]: n for n in graph["nodes"]}
@@ -673,7 +819,7 @@ def analyze_single_repo(
 
     # Determine repo role if auto
     has_pages = any(e["kind"] == "page" for es in entries_by_file.values() for e in es)
-    has_apis = any(e["kind"] == "api" for es in entries_by_file.values() for e in es)
+    has_apis = any(e["kind"] in ("api", "graphql", "job") for es in entries_by_file.values() for e in es)
     if repo_role == "auto":
         if has_pages and not has_apis:
             repo_role = "frontend"
@@ -718,11 +864,7 @@ def analyze_single_repo(
             t_lbl = (t.get("label") or "").strip().rstrip("()").lstrip(".")
             same_dir = Path(sf).parent == Path(tf).parent
             has_import = tf in import_reach.get(sf, set())
-            # Allow Java/Kotlin and Go same-directory package calls (no explicit import needed)
-            is_same_pkg = same_dir and (
-                (sf.endswith((".java", ".kt")) and tf.endswith((".java", ".kt")))
-                or (sf.endswith(".go") and tf.endswith(".go"))
-            )
+            is_same_pkg = _is_same_package_call(sf, tf)
             if not has_import and not is_same_pkg:
                 # Reject inferred or ambiguous cross-file calls without import path
                 if conf == "INFERRED" or t_lbl in AMBIGUOUS_FUNC_NAMES or not same_dir:
@@ -800,7 +942,7 @@ def analyze_single_repo(
             if len(seg) >= 3 and seg not in GENERIC_NAMES and not seg.isdigit():
                 layers_by_name[seg].add(f"{root}:{lyr}")
 
-    entry_files = {f for f, es in entries_by_file.items() if any(e["kind"] in ("api", "page") for e in es)}
+    entry_files = {f for f, es in entries_by_file.items() if any(e["kind"] in ("api", "page", "job", "graphql") for e in es)}
 
     # 1) Multi-layer candidate keys
     candidates = {name for name, lyrs in layers_by_name.items() if len(lyrs) >= 2}
@@ -863,6 +1005,13 @@ def analyze_single_repo(
         if len(imp_feats) == 1 and len(importers) >= 1:
             file_feature[f] = next(iter(imp_feats))
 
+    # Apply project config feature_aliases (merge/rename feature keys deterministically)
+    if feature_aliases:
+        file_feature = {
+            f: (feature_aliases.get(fk, fk) if fk else None)
+            for f, fk in file_feature.items()
+        }
+
     file_module = {f: module_for(f, modules) for f in in_roots}
 
     # Compute degree & business-weighted symbol score
@@ -877,7 +1026,7 @@ def analyze_single_repo(
 
     def symbol_business_score(n: dict[str, Any]) -> float:
         lbl = (n.get("label") or "").strip().rstrip("()").lstrip(".")
-        if NOISE_SYMBOL_RE.match(lbl) or lbl.startswith("_"):
+        if is_noise_sym(lbl) or lbl.startswith("_"):
             return 0.1 * degree[n["id"]]
         sf = (n.get("source_file") or "").replace("\\", "/")
         role = classify_layer_role(file_layer.get(sf, ""), sf)
@@ -887,7 +1036,7 @@ def analyze_single_repo(
         return (degree[n["id"]] + 1) * role_boost * orchestrator_bonus
 
     # Trace Entry-to-Sink Call Tree helper
-    def trace_call_tree(start_nid: str, max_depth: int = 5, max_nodes: int = 32) -> dict[str, Any]:
+    def trace_call_tree(start_nid: str, max_depth: int = 7, max_nodes: int = 32) -> dict[str, Any]:
         visited_path: set[str] = set()
         budget = [max_nodes]
 
@@ -897,7 +1046,7 @@ def analyze_single_repo(
             lbl = (n.get("label") or "").strip().rstrip("()").lstrip(".")
             line_raw = str(n.get("source_location") or "").lstrip("L")
             role = classify_layer_role(file_layer.get(sf, ""), sf)
-            is_noise = bool(NOISE_SYMBOL_RE.match(lbl))
+            is_noise = is_noise_sym(lbl)
             tbls = file_tables.get(sf, {})
             exts = file_externals.get(sf, [])
 
@@ -931,7 +1080,7 @@ def analyze_single_repo(
                 seen_targets.add(tid)
                 tn = nodes[tid]
                 tlbl = (tn.get("label") or "").strip().rstrip("()").lstrip(".")
-                is_t_noise = bool(NOISE_SYMBOL_RE.match(tlbl))
+                is_t_noise = is_noise_sym(tlbl)
                 ranked_callees.append((1 if is_t_noise else 0, -symbol_business_score(tn), edge))
             ranked_callees.sort(key=lambda x: (x[0], x[1]))
 
@@ -1029,7 +1178,8 @@ def analyze_single_repo(
         return result
 
     feature_stats = group_stats(file_feature)
-    for _key, stats in feature_stats.items():
+    deep_chain_smells: list[dict[str, str]] = []
+    for fkey, stats in feature_stats.items():
         by_layer: dict[str, list[str]] = defaultdict(list)
         for f in stats["files"]:
             by_layer[file_layer[f]].append(f)
@@ -1039,17 +1189,32 @@ def analyze_single_repo(
             {t for e in stats["entries"] for t in e.get("tags", []) if t}
             | {e["title"] for e in stats["entries"] if e.get("title")}
         )
-        stats["menu_groups"] = sorted({e["group_title"] for e in stats["entries"] if e.get("group_title")})
+        mg_list = sorted({e["group_title"] for e in stats["entries"] if e.get("group_title")})
+        if fkey.lower() in config_menu_groups:
+            mg_list = [config_menu_groups[fkey.lower()]]
+        stats["menu_groups"] = mg_list
 
         # Build concrete Entry-to-Sink call chains for this feature!
         call_chains: list[dict[str, Any]] = []
+        max_depth_feat = 0
+
         # Backend API endpoints
         api_entries = [e for e in stats["entries"] if e["kind"] == "api"]
         for ep in api_entries[:25]:
             handler = ep.get("handler") or ""
             ep_file = ep["file"]
             ep_nid = symbol_lookup.get((ep_file, handler)) if handler else None
-            tree = trace_call_tree(ep_nid, max_depth=5, max_nodes=28) if ep_nid else None
+            tree = trace_call_tree(ep_nid, max_depth=7, max_nodes=28) if ep_nid else None
+            cdepth = _tree_max_depth(tree)
+            max_depth_feat = max(max_depth_feat, cdepth)
+            if cdepth >= 6:
+                deep_chain_smells.append(
+                    {
+                        "kind": "deep_call_chain",
+                        "title": f"深调用链：{ep.get('method', '')} {ep.get('full_path') or ep.get('path', '')}".strip(),
+                        "detail": f"功能 `{fkey}` 的入口 `{handler or ep_file}` 跨越 {cdepth} 跳调用，建议评估分层职责拆分",
+                    }
+                )
             chain_tbls, chain_exts = collect_tree_sinks(tree) if tree else ({}, set())
             call_chains.append(
                 {
@@ -1068,12 +1233,38 @@ def analyze_single_repo(
                 }
             )
 
+        # Async jobs / cron / queue consumers & GraphQL resolvers
+        for entry_kind in ("job", "graphql"):
+            k_entries = [e for e in stats["entries"] if e["kind"] == entry_kind]
+            for ep in k_entries[:15]:
+                handler = ep.get("handler") or ""
+                ep_file = ep["file"]
+                ep_nid = symbol_lookup.get((ep_file, handler)) if handler else None
+                tree = trace_call_tree(ep_nid, max_depth=7, max_nodes=24) if ep_nid else None
+                max_depth_feat = max(max_depth_feat, _tree_max_depth(tree))
+                chain_tbls, chain_exts = collect_tree_sinks(tree) if tree else ({}, set())
+                call_chains.append(
+                    {
+                        "kind": entry_kind,
+                        "method": ep.get("method", ""),
+                        "path": ep.get("path", ""),
+                        "full_path": ep.get("full_path", ep.get("path", "")),
+                        "norm_path": ep.get("full_path", ep.get("path", "")),
+                        "summary": ep.get("summary", ""),
+                        "handler": handler,
+                        "file": ep_file,
+                        "line": ep.get("line", 0),
+                        "tree": tree,
+                        "tables": {t: sorted(ops) for t, ops in sorted(chain_tbls.items())},
+                        "externals": sorted(chain_exts),
+                    }
+                )
+
         # Frontend Page entries -> trace top non-noise symbols in page file + its API calls
         page_entries = [e for e in stats["entries"] if e["kind"] == "page"]
         fe_calls_in_feat = [e for e in stats["entries"] if e["kind"] == "call"]
         for pg in page_entries[:12]:
             pg_file = pg["file"]
-            # Find calls made directly or via imported API modules from this page
             pg_api_files = [tf for tf in import_reach.get(pg_file, set()) if classify_layer_role(file_layer.get(tf, ""), tf) == "fe_api"]
             linked_calls = [
                 {
@@ -1087,9 +1278,10 @@ def analyze_single_repo(
                 for c in fe_calls_in_feat
                 if c["file"] == pg_file or c["file"] in pg_api_files
             ]
-            # Pick top 3 orchestrator symbols in page file to build mini trees
             pg_syms = sorted(symbols_by_file.get(pg_file, []), key=lambda n: -symbol_business_score(n))[:3]
             pg_trees = [trace_call_tree(n["id"], max_depth=3, max_nodes=14) for n in pg_syms]
+            for pt in pg_trees:
+                max_depth_feat = max(max_depth_feat, _tree_max_depth(pt))
             call_chains.append(
                 {
                     "kind": "page",
@@ -1105,6 +1297,20 @@ def analyze_single_repo(
             )
         stats["call_chains"] = call_chains
 
+        # Coupling & complexity metrics (#27)
+        fan_in = len(stats.get("used_by") or {})
+        fan_out = len(stats.get("depends_on") or {})
+        instability = round(fan_out / (fan_in + fan_out), 2) if (fan_in + fan_out) > 0 else 0.0
+        stats["coupling"] = {
+            "fan_in": fan_in,
+            "fan_out": fan_out,
+            "instability": instability,
+            "max_call_depth": max_depth_feat,
+            "endpoint_count": len(api_entries),
+            "job_count": sum(1 for c in call_chains if c["kind"] == "job"),
+            "graphql_count": sum(1 for c in call_chains if c["kind"] == "graphql"),
+        }
+
     module_stats = group_stats(file_module)
     residual_stats = group_stats({f: m for f, m in file_module.items() if not file_feature.get(f)})
     for key, stats in residual_stats.items():
@@ -1113,7 +1319,7 @@ def analyze_single_repo(
 
     layer_stats = group_stats(file_layer)
 
-    # Detect architectural smells (circular dependencies, cyclic layers, god files)
+    # Detect architectural smells (circular dependencies, cyclic layers, god files, god features, deep call chains)
     smells: list[dict[str, str]] = []
     # 1. Mutual feature dependencies
     seen_pairs: set[tuple[str, str]] = set()
@@ -1150,8 +1356,24 @@ def analyze_single_repo(
     for cnt, bf in big_files:
         if cnt >= 60:
             smells.append({"kind": "god_file", "title": f"超大文件：{bf}", "detail": f"单文件包含 {cnt} 个符号，建议关注职责拆分"})
+    # 4. Oversized god features (>= 35 files or >= 25 APIs)
+    for fk, fstat in sorted(feature_stats.items()):
+        ep_cnt = int((fstat.get("coupling") or {}).get("endpoint_count", 0))
+        if fstat["file_count"] >= 35 or ep_cnt >= 25:
+            smells.append(
+                {
+                    "kind": "god_feature",
+                    "title": f"超大业务模块：{fk}",
+                    "detail": f"包含 {fstat['file_count']} 个文件与 {ep_cnt} 个接口，建议按子域拆分为独立模块",
+                }
+            )
+    # 5. Deep call chains (capped to top 5)
+    smells.extend(deep_chain_smells[:5])
 
-    return {
+    total_jobs = sum(int((s.get("coupling") or {}).get("job_count", 0)) for s in feature_stats.values())
+    total_graphql = sum(int((s.get("coupling") or {}).get("graphql_count", 0)) for s in feature_stats.values())
+
+    out: dict[str, Any] = {
         "repo": str(repo),
         "repo_name": repo.name,
         "repo_role": repo_role,
@@ -1172,36 +1394,52 @@ def analyze_single_repo(
             "modules": len(module_stats),
             "features": len(feature_stats),
             "tables": len({t for s in feature_stats.values() for t in s["tables"]}),
+            "jobs": total_jobs,
+            "graphql": total_graphql,
         },
         "layers": layer_stats,
-        "features": dict(sorted(feature_stats.items(), key=lambda kv: -kv[1]["file_count"])),
+        "features": dict(sorted(feature_stats.items(), key=lambda kv: (-kv[1]["file_count"], kv[0]))),
         "modules": dict(sorted(module_stats.items())),
         "other_modules": dict(sorted(residual_stats.items())),
         "smells": smells,
         "file_to_feature": file_feature,
         "graph_dir": str(graph_dir),
     }
+    out["health_score"] = compute_health_score(out)
+    return out
 
 
-def _strip_proxy_prefix(norm_path: str) -> str:
-    """Strip common reverse-proxy gateway prefixes (/proxy, /gateway, /backend, /server, /service)."""
+def _strip_proxy_prefix(norm_path: str, extra_prefixes: tuple[str, ...] = ()) -> str:
+    """Strip common reverse-proxy gateway prefixes plus optional custom project proxy_prefixes."""
+    for pfx in extra_prefixes:
+        clean = "/" + pfx.strip("/")
+        if clean != "/" and norm_path.startswith(clean + "/"):
+            return normalize_url_template(norm_path[len(clean) :])
     stripped = re.sub(r"^/(?:proxy|gateway|backend|server|service)(?=/)", "", norm_path)
     return normalize_url_template(stripped) if stripped != norm_path else ""
 
 
-def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> dict[str, Any]:
+def link_fullstack_repos(
+    fe_data: dict[str, Any],
+    be_data: dict[str, Any],
+    *,
+    project_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Match Frontend API calls to Backend API endpoints and build unified full-stack features."""
+    cfg = project_config or {}
+    extra_proxies = tuple(str(p) for p in (cfg.get("proxy_prefixes") or []) if str(p).strip())
+
     # Index backend API endpoints by normalized path & (method, norm_path)
     be_by_method_path: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     be_by_path: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    total_be_apis = 0
+    all_be_api_items: list[dict[str, Any]] = []
 
     for fkey, fstat in be_data["features"].items():
         for ch in fstat.get("call_chains", []):
             if ch["kind"] != "api":
                 continue
-            total_be_apis += 1
             item = {**ch, "be_feature": fkey}
+            all_be_api_items.append(item)
             np = ch["norm_path"]
             be_by_method_path[(ch.get("method", "").upper(), np)].append(item)
             be_by_path[np].append(item)
@@ -1211,7 +1449,6 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
         for e in mstat.get("entries", []):
             if e.get("kind") != "api":
                 continue
-            total_be_apis += 1
             np = normalize_url_template(e.get("full_path") or e.get("path", ""))
             item = {
                 "kind": "api",
@@ -1227,12 +1464,13 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
                 "tables": mstat.get("tables", {}),
                 "externals": mstat.get("external_services", []),
             }
+            all_be_api_items.append(item)
             be_by_method_path[(item["method"].upper(), np)].append(item)
             be_by_path[np].append(item)
 
     matched_links: list[dict[str, Any]] = []
     fe_to_be_feature_votes: dict[str, Counter[str]] = defaultdict(Counter)
-    unmatched_fe_calls = 0
+    unmatched_fe_list: list[dict[str, Any]] = []
 
     def _lookup_backend(method: str, candidate_path: str) -> list[dict[str, Any]] | None:
         if method and method != "ANY":
@@ -1244,7 +1482,6 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
         return be_by_path.get(candidate_path)
 
     def match_call(fe_feat: str, call_entry: dict[str, Any]) -> None:
-        nonlocal unmatched_fe_calls
         np = normalize_url_template(call_entry.get("path", ""))
         if not np:
             return
@@ -1252,13 +1489,23 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
         cands = _lookup_backend(method, np)
         matched_np = np
         if not cands:
-            alt_np = _strip_proxy_prefix(np)
+            alt_np = _strip_proxy_prefix(np, extra_proxies)
             if alt_np and alt_np != np and len([s for s in alt_np.split("/") if s]) >= 1:
                 cands = _lookup_backend(method, alt_np)
                 if cands:
                     matched_np = alt_np
         if not cands:
-            unmatched_fe_calls += 1
+            unmatched_fe_list.append(
+                {
+                    "fe_feature": fe_feat,
+                    "method": method or "GET",
+                    "url": call_entry.get("path", ""),
+                    "norm_path": np,
+                    "handler": call_entry.get("handler", ""),
+                    "file": call_entry.get("file", ""),
+                    "line": call_entry.get("line", 0),
+                }
+            )
             return
         be_ep = cands[0]
         matched_links.append(
@@ -1303,7 +1550,18 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
             dedup_links.append(lk)
 
     matched_be_keys = {(lk["be_file"], lk["be_line"], lk["method"]) for lk in dedup_links}
-    unmatched_be_apis = max(0, total_be_apis - len(matched_be_keys))
+    unmatched_be_list = [
+        {
+            "be_feature": ep["be_feature"],
+            "method": (ep.get("method") or "").upper(),
+            "path": ep.get("full_path") or ep.get("path", ""),
+            "handler": ep.get("handler", ""),
+            "file": ep.get("file", ""),
+            "line": ep.get("line", 0),
+        }
+        for ep in all_be_api_items
+        if (ep.get("file", ""), ep.get("line", 0), (ep.get("method") or "").upper()) not in matched_be_keys
+    ]
 
     # Map unified fullstack features: pair FE feature <-> BE feature by route votes or normalized name
     feature_pairs: dict[str, dict[str, Any]] = {}
@@ -1332,7 +1590,6 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
             lk for lk in dedup_links
             if lk["fe_feature"] == fe_key or (be_key and lk["be_feature"] == be_key)
         ]
-        # Merge tables, externals, statuses, hints
         merged_tables: dict[str, set[str]] = defaultdict(set)
         if be_stat:
             for t, ops in be_stat.get("tables", {}).items():
@@ -1341,14 +1598,17 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
             for t, ops in (lk.get("tables") or {}).items():
                 merged_tables[t].update(ops)
 
+        be_chains = be_stat.get("call_chains", []) if be_stat else []
         feature_pairs[unified_key] = {
             "key": unified_key,
             "fe_key": fe_key,
             "be_key": be_key,
             "name_hints": sorted(set(fe_stat.get("name_hints", [])) | set(be_stat.get("name_hints", []) if be_stat else [])),
-            "menu_groups": fe_stat.get("menu_groups", []),
+            "menu_groups": fe_stat.get("menu_groups", []) or (be_stat.get("menu_groups", []) if be_stat else []),
             "fe_pages": [c for c in fe_stat.get("call_chains", []) if c["kind"] == "page"],
-            "be_apis": [c for c in (be_stat.get("call_chains", []) if be_stat else []) if c["kind"] == "api"],
+            "be_apis": [c for c in be_chains if c["kind"] == "api"],
+            "be_jobs": [c for c in be_chains if c["kind"] == "job"],
+            "be_graphql": [c for c in be_chains if c["kind"] == "graphql"],
             "fullstack_links": links_here,
             "fe_files": fe_stat.get("files", []),
             "be_files": be_stat.get("files", []) if be_stat else [],
@@ -1357,6 +1617,7 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
             "statuses": sorted(set(fe_stat.get("statuses", [])) | set(be_stat.get("statuses", []) if be_stat else [])),
             "depends_on": be_stat.get("depends_on", {}) if be_stat else fe_stat.get("depends_on", {}),
             "used_by": be_stat.get("used_by", {}) if be_stat else fe_stat.get("used_by", {}),
+            "coupling": (be_stat.get("coupling") if be_stat else None) or fe_stat.get("coupling") or {},
         }
 
     # Add backend-only features (no matched FE feature yet)
@@ -1364,14 +1625,17 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
         if be_key in used_be:
             continue
         links_here = [lk for lk in dedup_links if lk["be_feature"] == be_key]
+        be_chains = be_stat.get("call_chains", [])
         feature_pairs[be_key] = {
             "key": be_key,
             "fe_key": None,
             "be_key": be_key,
             "name_hints": be_stat.get("name_hints", []),
-            "menu_groups": [],
+            "menu_groups": be_stat.get("menu_groups", []),
             "fe_pages": [],
-            "be_apis": [c for c in be_stat.get("call_chains", []) if c["kind"] == "api"],
+            "be_apis": [c for c in be_chains if c["kind"] == "api"],
+            "be_jobs": [c for c in be_chains if c["kind"] == "job"],
+            "be_graphql": [c for c in be_chains if c["kind"] == "graphql"],
             "fullstack_links": links_here,
             "fe_files": sorted({lk["fe_file"] for lk in links_here if lk["fe_file"]}),
             "be_files": be_stat.get("files", []),
@@ -1380,28 +1644,33 @@ def link_fullstack_repos(fe_data: dict[str, Any], be_data: dict[str, Any]) -> di
             "statuses": be_stat.get("statuses", []),
             "depends_on": be_stat.get("depends_on", {}),
             "used_by": be_stat.get("used_by", {}),
+            "coupling": be_stat.get("coupling") or {},
         }
 
-    return {
+    result: dict[str, Any] = {
         "mode": "fullstack",
         "generated_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "frontend": fe_data,
         "backend": be_data,
         "matched_route_count": len(dedup_links),
-        "unmatched_fe_calls_count": unmatched_fe_calls,
-        "unmatched_be_apis_count": unmatched_be_apis,
+        "unmatched_fe_calls_count": len(unmatched_fe_list),
+        "unmatched_be_apis_count": len(unmatched_be_list),
+        "unmatched_fe_calls": sorted(unmatched_fe_list, key=lambda x: (x["file"], x["line"], x["url"]))[:60],
+        "unmatched_be_apis": sorted(unmatched_be_list, key=lambda x: (x["file"], x["line"], x["path"]))[:60],
         "matched_links": dedup_links,
         "unified_features": dict(
             sorted(
                 feature_pairs.items(),
-                key=lambda kv: -(len(kv[1]["be_files"]) + len(kv[1]["fe_files"])),
+                key=lambda kv: (-(len(kv[1]["be_files"]) + len(kv[1]["fe_files"])), kv[0]),
             )
         ),
     }
+    result["health_score"] = compute_health_score(result)
+    return result
 
 
 def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any], depth: int = 4) -> dict[str, Any]:
-    """Reverse-trace who calls symbol_query up to top-level APIs and Frontend Pages."""
+    """Reverse-trace who calls symbol_query up to top-level APIs, Jobs, GraphQL ops, and Frontend Pages."""
     graph = json.loads((graph_dir / "graph.json").read_text(encoding="utf-8"))
     nodes = {n["id"]: n for n in graph["nodes"]}
     links = graph["links"]
@@ -1431,11 +1700,7 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
             continue
         sf = (s.get("source_file") or "").replace("\\", "/")
         tf = (t.get("source_file") or "").replace("\\", "/")
-        same_dir = bool(sf and tf and Path(sf).parent == Path(tf).parent)
-        is_same_pkg = same_dir and (
-            (sf.endswith((".java", ".kt")) and tf.endswith((".java", ".kt")))
-            or (sf.endswith(".go") and tf.endswith(".go"))
-        )
+        is_same_pkg = _is_same_package_call(sf, tf)
         if rel in CALL_RELATIONS and sf and tf and sf != tf and not is_same_pkg and tf not in import_reach.get(sf, set()):
             if (e.get("confidence") or "").upper() == "INFERRED" or (t.get("label") or "").strip().rstrip("()") in AMBIGUOUS_FUNC_NAMES:
                 continue
@@ -1475,9 +1740,11 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
                 )
             q.append((nxt, d + 1))
 
-    # Map impacted files & exact handlers -> features, backend APIs, matched frontend pages, and DB tables
+    # Map impacted files & exact handlers -> features, backend APIs, jobs, GraphQL, frontend pages, and DB tables
     impacted_features: set[str] = set()
     impacted_apis: list[dict[str, Any]] = []
+    impacted_jobs: list[dict[str, Any]] = []
+    impacted_graphql: list[dict[str, Any]] = []
     seen_api_sigs: set[tuple[str, str, str, str, int]] = set()
     impacted_pages: list[dict[str, Any]] = []
     impacted_tables: dict[str, set[str]] = defaultdict(set)
@@ -1502,7 +1769,8 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
                 for tbl, ops in (fstat.get("tables") or {}).items():
                     impacted_tables[tbl].update(ops)
             for ch in fstat.get("call_chains", []):
-                if ch["kind"] == "api" and ch["file"] in impacted_files:
+                ck = ch.get("kind")
+                if ck in ("api", "job", "graphql") and ch["file"] in impacted_files:
                     exact_handlers = impacted_handlers_by_file.get(ch["file"])
                     if exact_handlers and ch.get("handler") and ch["handler"] not in exact_handlers:
                         continue
@@ -1512,8 +1780,14 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
                     seen_api_sigs.add(sig)
                     for tbl, ops in (ch.get("tables") or {}).items():
                         impacted_tables[tbl].update(ops)
-                    impacted_apis.append({"feature": fkey, "method": ch["method"], "path": ch["full_path"], "handler": ch.get("handler", ""), "file": ch["file"], "line": ch["line"]})
-                elif ch["kind"] == "page" and ch["file"] in impacted_files:
+                    rec = {"feature": fkey, "method": ch["method"], "path": ch["full_path"], "handler": ch.get("handler", ""), "file": ch["file"], "line": ch["line"]}
+                    if ck == "api":
+                        impacted_apis.append(rec)
+                    elif ck == "job":
+                        impacted_jobs.append(rec)
+                    else:
+                        impacted_graphql.append(rec)
+                elif ck == "page" and ch["file"] in impacted_files:
                     impacted_pages.append({"feature": fkey, "path": ch["path"], "title": ch["title"], "file": ch["file"]})
 
     if codemap_data.get("mode") == "fullstack":
@@ -1561,6 +1835,8 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
         ],
         "impacted_features": sorted(impacted_features),
         "impacted_apis": impacted_apis[:30],
+        "impacted_jobs": impacted_jobs[:15],
+        "impacted_graphql": impacted_graphql[:15],
         "impacted_pages": impacted_pages[:20],
         "impacted_tables": {t: sorted(ops) for t, ops in sorted(impacted_tables.items())},
         "impacted_symbols": sorted(impacted_symbols, key=lambda x: (x["depth"], x["file"]))[:60],
