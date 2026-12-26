@@ -424,19 +424,22 @@ def cmd_stats(args: argparse.Namespace) -> None:
     if is_fs:
         be = data["backend"]
         fe = data["frontend"]
-        code_files = int(be["stats"]["code_files"]) + int(fe["stats"]["code_files"])
-        pruned_ghosts = int(be["stats"]["pruned_ghost_edges"]) + int(fe["stats"]["pruned_ghost_edges"])
+        be_tot = be.get("totals") or be.get("stats") or {}
+        fe_tot = fe.get("totals") or fe.get("stats") or {}
+        code_files = int(be_tot.get("code_files", 0)) + int(fe_tot.get("code_files", 0))
+        pruned_ghosts = int(be_tot.get("pruned_ghost_edges", 0)) + int(fe_tot.get("pruned_ghost_edges", 0))
         for side, r in (("BE", be), ("FE", fe)):
-            for mname, m in (r.get("modules") or {}).items():
+            for mname, m in (r.get("layers") or r.get("modules") or {}).items():
                 layers[f"{side}:{mname}"] = int(m.get("file_count", 0))
         smells = list(be.get("smells") or []) + list(fe.get("smells") or [])
-        matched_routes = int(data.get("matched_routes_count", 0))
+        matched_routes = int(data.get("matched_route_count", data.get("matched_routes_count", 0)))
         unmatched_fe = int(data.get("unmatched_fe_calls_count", 0))
         unmatched_be = int(data.get("unmatched_be_apis_count", 0))
     else:
-        code_files = int(data["stats"]["code_files"])
-        pruned_ghosts = int(data["stats"]["pruned_ghost_edges"])
-        for mname, m in (data.get("modules") or {}).items():
+        tot = data.get("totals") or data.get("stats") or {}
+        code_files = int(tot.get("code_files", 0))
+        pruned_ghosts = int(tot.get("pruned_ghost_edges", 0))
+        for mname, m in (data.get("layers") or data.get("modules") or {}).items():
             layers[mname] = int(m.get("file_count", 0))
         smells = list(data.get("smells") or [])
         matched_routes = 0

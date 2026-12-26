@@ -41,6 +41,17 @@ def _md_cell(text: Any) -> str:
     return re.sub(r"\r?\n+", " ", str(text or "")).replace("|", "\\|").strip()
 
 
+def _md_code(text: Any) -> str:
+    """Safely wrap text in a Markdown inline code span, escaping backticks and newlines."""
+    s = re.sub(r"\r?\n+", " ", str(text or "")).strip()
+    if "`" not in s:
+        return f"`{s}`"
+    runs = re.findall(r"`+", s)
+    fence = "`" * (max(len(r) for r in runs) + 1)
+    pad = " " if (s.startswith("`") or s.endswith("`")) else ""
+    return f"{fence}{pad}{s}{pad}{fence}"
+
+
 def _strip_tldr_prefix(key: str, value: str) -> str:
     text = str(value or "").strip()
     for sep in ("：", ":"):
@@ -72,7 +83,7 @@ def format_tree_lines(tree: dict[str, Any] | None, *, max_lines: int = 18, hide_
         for ex in (node.get("externals") or []):
             tags.append(ex)
         tag_str = f"  [{', '.join(tags)}]" if tags else ""
-        lines.append(f"{prefix}{branch}`{node.get('symbol')}` ({loc}){tag_str}")
+        lines.append(f"{prefix}{branch}{_md_code(node.get('symbol'))} ({loc}){tag_str}")
         children = [c for c in (node.get("children") or []) if not (hide_noise and c.get("folded"))]
         child_prefix = "" if is_root else prefix + ("    " if is_last else "│   ")
         for i, ch in enumerate(children):
@@ -104,6 +115,12 @@ def load_narratives(out_dir: Path) -> tuple[dict[str, Any], dict[str, dict[str, 
     return overview, features
 
 
+def _sorted_dep_map(deps: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(deps, dict):
+        return {}
+    return dict(sorted(deps.items(), key=lambda kv: (-int(kv[1]) if isinstance(kv[1], (int, float)) else 0, str(kv[0]))))
+
+
 def _collect_unified_view(
     codemap_data: dict[str, Any],
     overview: dict[str, Any],
@@ -119,6 +136,7 @@ def _collect_unified_view(
     smells: list[dict[str, str]] = []
     features_list: list[dict[str, Any]] = []
     all_tables_map: dict[str, dict[str, Any]] = {}
+    draft_features: set[str] = set()
 
     if is_fs:
         fe = codemap_data["frontend"]
@@ -130,15 +148,16 @@ def _collect_unified_view(
         be_repo = be["repo"]
 
         for tag, rdata in (("前端", fe), ("后端", be)):
-            for lname, lstat in sorted(rdata["layers"].items(), key=lambda kv: -kv[1]["file_count"]):
-                deps = "、".join(f"{k}({v})" for k, v in list(lstat["depends_on"].items())[:3])
+            for lname, lstat in sorted(rdata["layers"].items(), key=lambda kv: (-kv[1]["file_count"], kv[0])):
+                dep_sorted = _sorted_dep_map(lstat.get("depends_on"))
+                deps = "、".join(f"{k}({v})" for k, v in list(dep_sorted.items())[:3])
                 layers_list.append(
                     {
                         "repo_tag": tag,
                         "name": lname,
                         "file_count": lstat["file_count"],
                         "symbol_count": lstat["symbol_count"],
-                        "depends_on": lstat["depends_on"],
+                        "depends_on": dep_sorted,
                         "depends_on_str": deps,
                         "desc": layer_descs.get(lname) or layer_descs.get(f"{tag}/{lname}") or "",
                     }
@@ -147,6 +166,9 @@ def _collect_unified_view(
 
         for fkey, u in codemap_data["unified_features"].items():
             nar = narratives.get(fkey) or {}
+            is_draft = bool(nar.get("_draft") is True)
+            if is_draft:
+                draft_features.add(fkey)
             zh_name = nar.get("zh_name") or (u["name_hints"][0] if u.get("name_hints") else fkey)
             mgroup = nar.get("menu_group") or (u["menu_groups"][0] if u.get("menu_groups") else ("后端独立服务" if not u.get("fe_pages") else "业务功能模块"))
             entry_cnt = len(u.get("fe_pages", [])) + len(u.get("be_apis", []))
@@ -156,7 +178,7 @@ def _collect_unified_view(
             # Merge table catalog
             nar_tbl_desc = {t["name"]: t.get("desc", "") for t in (nar.get("tables") or []) if isinstance(t, dict) and t.get("name")}
             nar_tbl_ops = {t["name"]: t.get("ops", "R/W") for t in (nar.get("tables") or []) if isinstance(t, dict) and t.get("name")}
-            merged_tbl_names = set(u.get("tables", {}).keys()) | set(nar_tbl_desc.keys())
+            merged_tbl_names = sorted(set(u.get("tables", {}).keys()) | set(nar_tbl_desc.keys()))
             for tname in merged_tbl_names:
                 ops = nar_tbl_ops.get(tname) or "/".join(u.get("tables", {}).get(tname, ["R", "W"]))
                 rec = all_tables_map.setdefault(tname, {"name": tname, "features": [], "ops": set(), "desc": ""})
@@ -177,6 +199,7 @@ def _collect_unified_view(
                     "menu_group": mgroup,
                     "one_liner": nar.get("one_liner") or f"涉及前端 {fe_cnt} 个文件、后端 {be_cnt} 个文件，已打通 {len(u.get('fullstack_links', []))} 条前后端链路。",
                     "has_narrative": bool(nar),
+                    "is_draft": is_draft,
                     "is_stale": fkey in stale_set,
                     "narrative": nar,
                     "file_count": fe_cnt + be_cnt,
@@ -188,18 +211,25 @@ def _collect_unified_view(
                     "fullstack_links": u.get("fullstack_links", []),
                     "fe_files": u.get("fe_files", []),
                     "be_files": u.get("be_files", []),
-                    "tables": u.get("tables", {}),
-                    "external_services": u.get("external_services", []),
-                    "statuses": u.get("statuses", []),
-                    "depends_on": u.get("depends_on", {}),
-                    "used_by": u.get("used_by", {}),
+                    "tables": dict(sorted((u.get("tables") or {}).items())),
+                    "external_services": sorted(set(str(x) for x in (u.get("external_services") or []))),
+                    "statuses": sorted(set(str(x) for x in (u.get("statuses") or []))),
+                    "depends_on": _sorted_dep_map(u.get("depends_on")),
+                    "used_by": _sorted_dep_map(u.get("used_by")),
                 }
             )
 
+        narrated_cnt = sum(1 for f in features_list if f["has_narrative"])
+        nar_pct = round(narrated_cnt * 100 / len(features_list)) if features_list else 100
         metrics = {
             "features": len(features_list),
+            "narrated_features": narrated_cnt,
+            "narrative_pct": nar_pct,
+            "draft_features": len(draft_features),
             "code_files": fe["totals"]["code_files"] + be["totals"]["code_files"],
             "matched_routes": codemap_data["matched_route_count"],
+            "unmatched_fe_calls": int(codemap_data.get("unmatched_fe_calls_count", 0)),
+            "unmatched_be_apis": int(codemap_data.get("unmatched_be_apis_count", 0)),
             "tables": len(all_tables_map),
             "pruned_ghosts": fe["totals"]["pruned_ghost_edges"] + be["totals"]["pruned_ghost_edges"],
             "stale_features": len(stale_set),
@@ -216,15 +246,16 @@ def _collect_unified_view(
         repo_role = rdata["repo_role"]
         matched_links = []
 
-        for lname, lstat in sorted(rdata["layers"].items(), key=lambda kv: -kv[1]["file_count"]):
-            deps = "、".join(f"{k}({v})" for k, v in list(lstat["depends_on"].items())[:3])
+        for lname, lstat in sorted(rdata["layers"].items(), key=lambda kv: (-kv[1]["file_count"], kv[0])):
+            dep_sorted = _sorted_dep_map(lstat.get("depends_on"))
+            deps = "、".join(f"{k}({v})" for k, v in list(dep_sorted.items())[:3])
             layers_list.append(
                 {
                     "repo_tag": "",
                     "name": lname,
                     "file_count": lstat["file_count"],
                     "symbol_count": lstat["symbol_count"],
-                    "depends_on": lstat["depends_on"],
+                    "depends_on": dep_sorted,
                     "depends_on_str": deps,
                     "desc": layer_descs.get(lname) or "",
                 }
@@ -233,13 +264,16 @@ def _collect_unified_view(
 
         for fkey, fstat in rdata["features"].items():
             nar = narratives.get(fkey) or {}
+            is_draft = bool(nar.get("_draft") is True)
+            if is_draft:
+                draft_features.add(fkey)
             zh_name = nar.get("zh_name") or (fstat["name_hints"][0] if fstat.get("name_hints") else fkey)
             mgroup = nar.get("menu_group") or (fstat["menu_groups"][0] if fstat.get("menu_groups") else "业务功能模块")
             fe_pages = [c for c in fstat.get("call_chains", []) if c["kind"] == "page"]
             be_apis = [c for c in fstat.get("call_chains", []) if c["kind"] == "api"]
             nar_tbl_desc = {t["name"]: t.get("desc", "") for t in (nar.get("tables") or []) if isinstance(t, dict) and t.get("name")}
             nar_tbl_ops = {t["name"]: t.get("ops", "R/W") for t in (nar.get("tables") or []) if isinstance(t, dict) and t.get("name")}
-            merged_tbl_names = set(fstat.get("tables", {}).keys()) | set(nar_tbl_desc.keys())
+            merged_tbl_names = sorted(set(fstat.get("tables", {}).keys()) | set(nar_tbl_desc.keys()))
             for tname in merged_tbl_names:
                 ops = nar_tbl_ops.get(tname) or "/".join(fstat.get("tables", {}).get(tname, ["R", "W"]))
                 rec = all_tables_map.setdefault(tname, {"name": tname, "features": [], "ops": set(), "desc": ""})
@@ -260,6 +294,7 @@ def _collect_unified_view(
                     "menu_group": mgroup,
                     "one_liner": nar.get("one_liner") or f"共 {fstat['file_count']} 个代码文件，{len(fe_pages) + len(be_apis)} 个业务入口。",
                     "has_narrative": bool(nar),
+                    "is_draft": is_draft,
                     "is_stale": fkey in stale_set,
                     "narrative": nar,
                     "file_count": fstat["file_count"],
@@ -271,25 +306,33 @@ def _collect_unified_view(
                     "fullstack_links": [],
                     "fe_files": fstat["files"] if repo_role == "frontend" else [],
                     "be_files": fstat["files"] if repo_role != "frontend" else [],
-                    "tables": fstat.get("tables", {}),
-                    "external_services": fstat.get("external_services", []),
-                    "statuses": fstat.get("statuses", []),
-                    "depends_on": fstat.get("depends_on", {}),
-                    "used_by": fstat.get("used_by", {}),
+                    "tables": dict(sorted((fstat.get("tables") or {}).items())),
+                    "external_services": sorted(set(str(x) for x in (fstat.get("external_services") or []))),
+                    "statuses": sorted(set(str(x) for x in (fstat.get("statuses") or []))),
+                    "depends_on": _sorted_dep_map(fstat.get("depends_on")),
+                    "used_by": _sorted_dep_map(fstat.get("used_by")),
                 }
             )
 
+        narrated_cnt = sum(1 for f in features_list if f["has_narrative"])
+        nar_pct = round(narrated_cnt * 100 / len(features_list)) if features_list else 100
         metrics = {
             "features": len(features_list),
+            "narrated_features": narrated_cnt,
+            "narrative_pct": nar_pct,
+            "draft_features": len(draft_features),
             "code_files": rdata["totals"]["code_files"],
             "matched_routes": 0,
+            "unmatched_fe_calls": 0,
+            "unmatched_be_apis": 0,
             "tables": len(all_tables_map),
             "pruned_ghosts": rdata["totals"]["pruned_ghost_edges"],
             "stale_features": len(stale_set),
         }
 
+    smells.sort(key=lambda s: (str(s.get("kind") or ""), str(s.get("title") or ""), str(s.get("detail") or "")))
     all_tables = [
-        {"name": k, "features": v["features"], "ops": "/".join(sorted(v["ops"])) or "R/W", "desc": v["desc"]}
+        {"name": k, "features": sorted(v["features"]), "ops": "/".join(sorted(v["ops"])) or "R/W", "desc": v["desc"]}
         for k, v in sorted(all_tables_map.items())
     ]
 
@@ -305,12 +348,35 @@ def _collect_unified_view(
         "overview": overview,
         "metrics": metrics,
         "stale_features": sorted(stale_set),
+        "draft_features": sorted(draft_features),
         "layers": layers_list,
         "features": features_list,
         "matched_links": matched_links,
         "all_tables": all_tables,
         "smells": smells,
     }
+
+
+def render_feature_deps_mermaid(view: dict[str, Any], *, max_edges: int = 24) -> str:
+    """Build a deterministic `graph LR` Mermaid diagram for cross-feature dependencies."""
+    feats = view.get("features") or []
+    valid_keys = {f["key"]: f.get("zh_name") or f["key"] for f in feats}
+    edges: list[tuple[str, str, int]] = []
+    for f in feats:
+        src = f["key"]
+        for dst, cnt in (f.get("depends_on") or {}).items():
+            if dst in valid_keys and dst != src:
+                weight = int(cnt) if isinstance(cnt, (int, float)) else 1
+                edges.append((src, dst, weight))
+    if not edges:
+        return ""
+    edges.sort(key=lambda x: (-x[2], x[0], x[1]))
+    lines = ["graph LR"]
+    for src, dst, cnt in edges[:max_edges]:
+        src_lbl = _mermaid_label(f"{valid_keys[src]} ({src})")
+        dst_lbl = _mermaid_label(f"{valid_keys[dst]} ({dst})")
+        lines.append(f'  {mermaid_id(src)}["{src_lbl}"] -->|{cnt}| {mermaid_id(dst)}["{dst_lbl}"]')
+    return "\n".join(lines)
 
 
 def write_skeleton_md(view: dict[str, Any], stale_features: list[str], out_path: Path) -> None:
@@ -326,47 +392,61 @@ def write_skeleton_md(view: dict[str, Any], stale_features: list[str], out_path:
         "",
     ]
     missing = [f["key"] for f in view["features"] if not f["has_narrative"]]
-    lines.append(f"- **缺少通俗精讲（`narrative/<key>.json`）：** {', '.join(f'`{k}`' for k in missing) or '全部已补齐 ✅'}")
-    lines.append(f"- **代码变更待刷新：** {', '.join(f'`{k}`' for k in stale_features) or '无'}")
+    drafts = [f["key"] for f in view["features"] if f.get("is_draft")]
+    lines.append(f"- **缺少通俗精讲（`narrative/<key>.json`）：** {', '.join(_md_code(k) for k in missing) or '全部已补齐 ✅'}")
+    lines.append(f"- **待润色草稿（`_draft: true`）：** {', '.join(_md_code(k) for k in drafts) or '无'}")
+    lines.append(f"- **代码变更待刷新：** {', '.join(_md_code(k) for k in stale_features) or '无'}")
     lines += ["", "## 一、架构分层", "", "| 端 | 层 | 文件 | 符号 | 主要依赖 |", "|---|---|---:|---:|---|"]
     for lyr in view["layers"]:
         lines.append(
-            f"| {_md_cell(lyr['repo_tag'] or '-')} | `{_md_cell(lyr['name'])}` | {lyr['file_count']} | "
+            f"| {_md_cell(lyr['repo_tag'] or '-')} | {_md_code(_md_cell(lyr['name']))} | {lyr['file_count']} | "
             f"{lyr['symbol_count']} | {_md_cell(lyr['depends_on_str'] or '-')} |"
         )
 
     lines += ["", "## 二、业务功能与预提取调用链", ""]
+    if not view["features"]:
+        lines.append("> 暂未识别出业务功能模块，请检查源码目录或排除规则。")
+        lines.append("")
     for f in view["features"]:
-        status_tag = "✅ 已精讲" if f["has_narrative"] else "⏳ 待写 narrative"
+        if f.get("is_draft"):
+            status_tag = "📝草稿"
+        elif f["has_narrative"]:
+            status_tag = "✅ 已精讲"
+        else:
+            status_tag = "⏳ 待写 narrative"
         if f.get("is_stale"):
             status_tag += " · ⚠️ 代码变更待刷新"
         lines += [
-            f"### {f['zh_name']} (`{f['key']}`) — {status_tag}",
+            f"### {f['zh_name']} ({_md_code(f['key'])}) — {status_tag}",
             f"- **分组线索：** {f['menu_group']} · **文件数：** {f['file_count']} · **入口数：** {f['entry_count']} · **全栈匹配：** {f['matched_count']}",
         ]
         if f["tables"]:
-            lines.append("- **识别库表：** " + "、".join(f"`{t}`({'/'.join(ops)})" for t, ops in f["tables"].items()))
+            lines.append("- **识别库表：** " + "、".join(f"{_md_code(t)}({'/'.join(ops)})" for t, ops in f["tables"].items()))
         if f["external_services"]:
             lines.append("- **外部能力：** " + "、".join(f["external_services"]))
         if f["statuses"]:
-            lines.append("- **状态常量：** " + "、".join(f"`{s}`" for s in f["statuses"][:12]))
+            lines.append("- **状态常量：** " + "、".join(_md_code(s) for s in f["statuses"][:12]))
         if f["fe_pages"]:
-            lines.append("- **前端页面：** " + "；".join(f"`{p['path']}`「{p['title']}」→ `{p['file']}`" for p in f["fe_pages"][:6]))
+            lines.append("- **前端页面：** " + "；".join(f"{_md_code(p['path'])}「{p['title']}」→ {_md_code(p['file'])}" for p in f["fe_pages"][:6]))
         if f["fullstack_links"]:
             lines.append("- **代表全栈链路：**")
             for lk in f["fullstack_links"][:5]:
-                lines.append(f"  - `{lk['method']} {lk['be_path']}`：`{lk['fe_file']}:{lk['fe_line']}` → `{lk['be_file']}:{lk['be_line']}` (`{lk['be_handler']}`)")
+                lines.append(
+                    f"  - {_md_code(lk['method'] + ' ' + lk['be_path'])}："
+                    f"{_md_code(str(lk['fe_file']) + ':' + str(lk['fe_line']))} → "
+                    f"{_md_code(str(lk['be_file']) + ':' + str(lk['be_line']))} ({_md_code(lk['be_handler'])})"
+                )
                 for tl in format_tree_lines(lk.get("be_tree"), max_lines=8):
                     lines.append(f"    {tl}")
         elif f["be_apis"]:
             lines.append("- **代表后端入口调用树：**")
             for ep in f["be_apis"][:4]:
-                lines.append(f"  - `{ep['method']} {ep['full_path']}` (`{ep['file']}:{ep['line']}`)")
+                lines.append(f"  - {_md_code(ep['method'] + ' ' + ep['full_path'])} ({_md_code(str(ep['file']) + ':' + str(ep['line']))})")
                 for tl in format_tree_lines(ep.get("tree"), max_lines=8):
                     lines.append(f"    {tl}")
         lines.append("")
 
-    out_path.write_text("\n".join(lines), encoding="utf-8")
+    out_path.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
 
 
 ACTOR_LABELS = {"user": "用户", "system": "系统", "ai": "AI", "external": "外部服务"}
@@ -382,7 +462,7 @@ def _code_refs_md(code: Any) -> str:
         loc = f"{c['file']}:{c['line']}" if c.get("line") else c["file"]
         sym = f"{c['symbol']} · " if c.get("symbol") else ""
         note = f"（{c['note']}）" if c.get("note") else ""
-        parts.append(f"`{sym}{loc}`{note}")
+        parts.append(f"{_md_code(sym + loc)}{note}")
     return "；".join(parts)
 
 
@@ -435,13 +515,28 @@ def _rule_md(item: Any) -> str:
     return f"- {title}{item.get('desc', '')}" + (f"（代码：{refs}）" if refs else "")
 
 
-def write_feature_flow_md(feat: dict[str, Any], out_path: Path) -> None:
+def write_feature_flow_md(
+    feat: dict[str, Any],
+    out_path: Path,
+    *,
+    prev_feat: dict[str, Any] | None = None,
+    next_feat: dict[str, Any] | None = None,
+    feature_names: dict[str, str] | None = None,
+) -> None:
     """Write beginner-friendly deep-dive Markdown flows/<key>.md."""
     nar = feat.get("narrative") or {}
+    badges: list[str] = []
+    if feat.get("is_stale"):
+        badges.append("⚠️ 代码变更待刷新")
+    if feat.get("is_draft"):
+        badges.append("📝草稿")
+    badge_str = f" · {' · '.join(badges)}" if badges else ""
     lines = [
-        f"# {feat['zh_name']}（`{feat['key']}`）业务逻辑与调用链详解",
+        "[← 返回全局模块地图](../MODULES.md)",
         "",
-        f"> 所属板块：{feat['menu_group']} · 使用角色：{nar.get('roles') or '业务人员/管理员'} · 入口数：{feat['entry_count']} · 涉及文件：{feat['file_count']}",
+        f"# {feat['zh_name']}（{_md_code(feat['key'])}）业务逻辑与调用链详解",
+        "",
+        f"> 所属板块：{feat['menu_group']} · 使用角色：{nar.get('roles') or '业务人员/管理员'} · 入口数：{feat['entry_count']} · 涉及文件：{feat['file_count']}{badge_str}",
         "",
         f"**一句话定位：** {feat['one_liner']}",
         "",
@@ -485,10 +580,11 @@ def write_feature_flow_md(feat: dict[str, Any], out_path: Path) -> None:
             lines += ["```mermaid", nar["sequence_mermaid"].strip(), "```", ""]
         lines += ["| 步骤 | 所在层 | 业务动作（大白话） | 做了什么处理与判断 | 源码位置 |", "|---:|---|---|---|---|"]
         for i, st in enumerate(steps, 1):
-            loc = f"`{_md_cell(st.get('file', ''))}:{st.get('line', '')}`" if st.get("line") else f"`{_md_cell(st.get('file', ''))}`"
-            sym = f"`{_md_cell(st['symbol'])}` " if st.get("symbol") else ""
+            loc_raw = f"{st.get('file', '')}:{st.get('line', '')}" if st.get("line") else str(st.get("file", ""))
+            loc = _md_code(_md_cell(loc_raw))
+            sym = f"{_md_code(_md_cell(st['symbol']))} " if st.get("symbol") else ""
             lines.append(
-                f"| {i} | `{_md_cell(st.get('layer', ''))}` | **{_md_cell(st.get('title', ''))}** | "
+                f"| {i} | {_md_code(_md_cell(st.get('layer', '')))} | **{_md_cell(st.get('title', ''))}** | "
                 f"{_md_cell(st.get('plain_desc', ''))} | {sym}{loc} |"
             )
         lines.append("")
@@ -504,12 +600,12 @@ def write_feature_flow_md(feat: dict[str, Any], out_path: Path) -> None:
             lines += ["| 状态值 | 含义说明 |", "|---|---|"]
             for s in sm["states"]:
                 if isinstance(s, dict):
-                    lines.append(f"| `{_md_cell(s.get('code', ''))}` | {_md_cell(s.get('desc', ''))} |")
+                    lines.append(f"| {_md_code(_md_cell(s.get('code', '')))} | {_md_cell(s.get('desc', ''))} |")
                 else:
-                    lines.append(f"| `{_md_cell(s)}` | - |")
+                    lines.append(f"| {_md_code(_md_cell(s))} | - |")
             lines.append("")
         elif feat.get("statuses"):
-            lines.append("检测到的状态值：" + "、".join(f"`{s}`" for s in feat["statuses"]))
+            lines.append("检测到的状态值：" + "、".join(_md_code(s) for s in feat["statuses"]))
             lines.append("")
 
     nar_tables = nar.get("tables") or []
@@ -520,44 +616,81 @@ def write_feature_flow_md(feat: dict[str, Any], out_path: Path) -> None:
             for t in nar_tables:
                 if isinstance(t, dict):
                     lines.append(
-                        f"| `{_md_cell(t.get('name', ''))}` | `{_md_cell(t.get('ops', 'R/W'))}` | "
+                        f"| {_md_code(_md_cell(t.get('name', '')))} | {_md_code(_md_cell(t.get('ops', 'R/W')))} | "
                         f"{_md_cell(t.get('desc', ''))} |"
                     )
                 else:
-                    lines.append(f"| `{_md_cell(t)}` | `R/W` | - |")
+                    lines.append(f"| {_md_code(_md_cell(t))} | `R/W` | - |")
         else:
             for t, ops in feat.get("tables", {}).items():
-                lines.append(f"| `{_md_cell(t)}` | `{'/'.join(ops)}` | 静态 SQL/ORM 识别 |")
+                lines.append(f"| {_md_code(_md_cell(t))} | {_md_code('/'.join(ops))} | 静态 SQL/ORM 识别 |")
         lines.append("")
         exts = nar.get("external_deps") or feat.get("external_services") or []
         if exts:
             lines.append("**外部服务/能力：** " + "、".join(str(x) for x in exts))
             lines.append("")
 
+    depends_on = feat.get("depends_on") or {}
+    used_by = feat.get("used_by") or {}
+    if depends_on or used_by:
+        fnames = feature_names or {}
+
+        def _fmt_dep_links(dmap: dict[str, Any]) -> str:
+            parts: list[str] = []
+            for dk, cnt in dmap.items():
+                label = f"{fnames[dk]} ({dk})" if dk in fnames and fnames[dk] != dk else dk
+                link = f"[{label}]({dk}.md)" if (not fnames or dk in fnames) else _md_code(dk)
+                parts.append(f"{link} ×{cnt}")
+            return "、".join(parts)
+
+        lines += ["## 跨模块依赖关系", ""]
+        if depends_on:
+            lines.append(f"- **依赖的下游模块：** {_fmt_dep_links(depends_on)}")
+        if used_by:
+            lines.append(f"- **被以下模块调用：** {_fmt_dep_links(used_by)}")
+        lines.append("")
+
     if feat.get("fe_pages") or feat.get("fullstack_links") or feat.get("be_apis"):
         lines += ["## 入口清单与静态调用树", ""]
         if feat.get("fe_pages"):
             lines.append("### 前端页面入口")
             for pg in feat["fe_pages"]:
-                lines.append(f"- `{pg['path']}` 「{pg['title']}」 → `{pg['file']}`")
+                lines.append(f"- {_md_code(pg['path'])} 「{pg['title']}」 → {_md_code(pg['file'])}")
             lines.append("")
         if feat.get("fullstack_links"):
+            all_fs = feat["fullstack_links"]
             lines.append("### 前后端已打通调用链")
-            for lk in feat["fullstack_links"][:15]:
-                lines.append(f"- **`{lk['method']} {lk['be_path']}`**：前端 `{lk['fe_file']}:{lk['fe_line']}` → 后端 `{lk['be_file']}:{lk['be_line']}` (`{lk['be_handler']}`)")
+            for lk in all_fs[:15]:
+                lines.append(
+                    f"- **{_md_code(lk['method'] + ' ' + lk['be_path'])}**：前端 {_md_code(str(lk['fe_file']) + ':' + str(lk['fe_line']))} → "
+                    f"后端 {_md_code(str(lk['be_file']) + ':' + str(lk['be_line']))} ({_md_code(lk['be_handler'])})"
+                )
                 for tl in format_tree_lines(lk.get("be_tree"), max_lines=12):
                     lines.append(f"  {tl}")
+            if len(all_fs) > 15:
+                lines.append(f"\n> 注：共 {len(all_fs)} 条，此处展示前 15 条。")
             lines.append("")
         elif feat.get("be_apis"):
+            all_apis = feat["be_apis"]
             lines.append("### 后端接口调用树")
-            for ep in feat["be_apis"][:15]:
-                lines.append(f"- **`{ep['method']} {ep['full_path']}`** (`{ep['file']}:{ep['line']}`)")
+            for ep in all_apis[:15]:
+                lines.append(f"- **{_md_code(ep['method'] + ' ' + ep['full_path'])}** ({_md_code(str(ep['file']) + ':' + str(ep['line']))})")
                 for tl in format_tree_lines(ep.get("tree"), max_lines=12):
                     lines.append(f"  {tl}")
+            if len(all_apis) > 15:
+                lines.append(f"\n> 注：共 {len(all_apis)} 条，此处展示前 15 条。")
             lines.append("")
 
+    nav_parts: list[str] = []
+    if prev_feat:
+        nav_parts.append(f"[← 上一个：{prev_feat['zh_name']}]({prev_feat['key']}.md)")
+    nav_parts.append("[返回全局模块地图](../MODULES.md)")
+    if next_feat:
+        nav_parts.append(f"[下一个：{next_feat['zh_name']} →]({next_feat['key']}.md)")
+    lines += ["---", "", " · ".join(nav_parts), ""]
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text("\n".join(lines), encoding="utf-8")
+    out_path.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
 
 
 def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
@@ -565,18 +698,37 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
     ov = view.get("overview") or {}
     m = view["metrics"]
     stale_list = view.get("stale_features") or []
+    draft_list = view.get("draft_features") or []
+    findings = ov.get("findings") or view.get("smells") or []
     lines = [
         f"# {view['title']} — 全局模块地图与调用链导读",
         "",
         f"> 生成时间：{view['generated_at']} · {view['git_label']} · 交互看板：`codemap.html`（浏览器直接打开）",
-        f"> 规模：业务功能 **{m['features']}** 个 · 源码文件 **{m['code_files']}** 个 · 全栈打通链路 **{m['matched_routes']}** 条 · 识别库表 **{m['tables']}** 张 · 已过滤误连幽灵边 **{m['pruned_ghosts']}** 条",
+        f"> 规模：业务功能 **{m['features']}** 个（精讲完成 **{m.get('narrated_features', 0)}/{m['features']} · {m.get('narrative_pct', 0)}%**） · 源码文件 **{m['code_files']}** 个 · 全栈打通链路 **{m['matched_routes']}** 条 · 识别库表 **{m['tables']}** 张 · 已过滤误连幽灵边 **{m['pruned_ghosts']}** 条",
     ]
     if stale_list:
         lines.append(
             f"> ⚠️ 代码变更待刷新（**{len(stale_list)}** 个模块）："
-            + "、".join(f"`{k}`" for k in stale_list)
+            + "、".join(_md_code(k) for k in stale_list)
         )
+    if draft_list:
+        lines.append(
+            f"> 📝 待润色草稿（**{len(draft_list)}** 个模块）："
+            + "、".join(_md_code(k) for k in draft_list)
+        )
+
+    toc_items = [
+        "[架构分层](#二系统架构分层)",
+        "[业务功能全景目录](#三业务功能全景目录)",
+        "[各模块业务速览](#四各模块业务速览)",
+    ]
+    if view["all_tables"]:
+        toc_items.append("[数据库表总览](#五数据库表总览)")
+    if findings:
+        toc_items.append("[架构体检](#六架构体检与值得注意的发现)")
     lines += [
+        "",
+        "**快速导航：** " + " · ".join(toc_items),
         "",
         "## 一、3 分钟看懂这个项目",
         "",
@@ -584,13 +736,13 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
         "",
     ]
     if ov.get("tech_stack"):
-        lines.append("**核心技术栈：** " + " · ".join(f"`{t}`" for t in ov["tech_stack"]))
+        lines.append("**核心技术栈：** " + " · ".join(_md_code(t) for t in ov["tech_stack"]))
         lines.append("")
 
     lines += ["## 二、系统架构分层", "", "| 端 | 架构层 | 文件数 | 符号数 | 主要依赖 | 分层职责（通俗说明） |", "|---|---|---:|---:|---|---|"]
     for lyr in view["layers"]:
         lines.append(
-            f"| {_md_cell(lyr['repo_tag'] or '-')} | `{_md_cell(lyr['name'])}` | {lyr['file_count']} | "
+            f"| {_md_cell(lyr['repo_tag'] or '-')} | {_md_code(_md_cell(lyr['name']))} | {lyr['file_count']} | "
             f"{lyr['symbol_count']} | {_md_cell(lyr['depends_on_str'] or '-')} | {_md_cell(lyr['desc'] or '支撑层')} |"
         )
 
@@ -601,26 +753,42 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
         for dst_name, cnt in (lyr.get("depends_on") or {}).items():
             dst = f"{lyr['repo_tag'] + '_' if lyr['repo_tag'] else ''}{dst_name}"
             layer_edges.append((src, dst, cnt))
-    layer_edges.sort(key=lambda x: -x[2])
+    layer_edges.sort(key=lambda x: (-x[2], x[0], x[1]))
     if layer_edges:
         lines += ["", "```mermaid", "graph LR"]
         for a, b, c in layer_edges[:18]:
             lines.append(f'  {mermaid_id(a)}["{_mermaid_label(a)}"] -->|{c}| {mermaid_id(b)}["{_mermaid_label(b)}"]')
         lines.append("```")
 
-    lines += ["", "## 三、业务功能全景目录", "", "| 所属板块 | 业务功能 | 功能键 | 一句话说清做什么 | 入口数 | 涉及库表 | 详细调用链 |", "|---|---|---|---|---:|---:|---|"]
-    for f in view["features"]:
-        stale_badge = " ⏳待刷新" if f.get("is_stale") else ""
-        lines.append(
-            f"| {_md_cell(f['menu_group'])} | **{_md_cell(f['zh_name'])}**{stale_badge} | `{_md_cell(f['key'])}` | "
-            f"{_md_cell(f['one_liner'])} | {f['entry_count']} | {f['table_count']} | [flows/{f['key']}.md](flows/{f['key']}.md) |"
-        )
+    lines += ["", "## 三、业务功能全景目录", ""]
+    if not view["features"]:
+        lines.append("> 暂未识别出业务功能模块，请先运行 `codemap.py analyze` 或检查目录过滤配置。")
+    else:
+        lines += ["| 所属板块 | 业务功能 | 功能键 | 一句话说清做什么 | 入口数 | 涉及库表 | 详细调用链 |", "|---|---|---|---|---:|---:|---|"]
+        for f in view["features"]:
+            badges = ""
+            if f.get("is_stale"):
+                badges += " ⏳待刷新"
+            if f.get("is_draft"):
+                badges += " 📝草稿"
+            lines.append(
+                f"| {_md_cell(f['menu_group'])} | **{_md_cell(f['zh_name'])}**{badges} | {_md_code(_md_cell(f['key']))} | "
+                f"{_md_cell(f['one_liner'])} | {f['entry_count']} | {f['table_count']} | [flows/{f['key']}.md](flows/{f['key']}.md) |"
+            )
+
+    feat_deps_mmd = render_feature_deps_mermaid(view)
+    if feat_deps_mmd:
+        lines += ["", "### 业务模块依赖图", "", "```mermaid", feat_deps_mmd, "```"]
 
     lines += ["", "## 四、各模块业务速览", ""]
+    if not view["features"]:
+        lines.append("> 暂无模块速览。")
+        lines.append("")
     for f in view["features"]:
         nar = f.get("narrative") or {}
+        draft_suffix = " 📝草稿" if f.get("is_draft") else ""
         lines += [
-            f"### {f['zh_name']}（`{f['key']}`）",
+            f"### {f['zh_name']}（{_md_code(f['key'])}）{draft_suffix}",
             "",
             f"- **做什么：** {f['one_liner']}",
         ]
@@ -630,21 +798,22 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
             lines.append(f"- **业务主线：** {nar['story'].splitlines()[0]}")
         steps = nar.get("key_steps") or []
         if steps:
-            chain_str = " → ".join(f"**{s.get('title', '')}** (`{s.get('symbol') or Path(s.get('file','')).name}`)" for s in steps[:6])
+            chain_str = " → ".join(f"**{s.get('title', '')}** ({_md_code(s.get('symbol') or Path(s.get('file','')).name)})" for s in steps[:6])
             lines.append(f"- **主干调用链：** {chain_str}")
         if f["tables"]:
-            lines.append("- **核心库表：** " + "、".join(f"`{t}`" for t in list(f["tables"].keys())[:8]))
+            lines.append("- **核心库表：** " + "、".join(_md_code(t) for t in list(f["tables"].keys())[:8]))
         lines.append(f"- **深度文档：** [查看完整规则、状态机与逐步代码走读 → flows/{f['key']}.md](flows/{f['key']}.md)")
         lines.append("")
 
     if view["all_tables"]:
         lines += ["## 五、数据库表总览", "", "| 表名 | 关联模块 | 读/写 | 用途说明 |", "|---|---|---|---|"]
         for t in view["all_tables"][:60]:
-            fmods = "、".join(f"`{_md_cell(x)}`" for x in t["features"])
-            lines.append(f"| `{_md_cell(t['name'])}` | {fmods} | `{_md_cell(t['ops'])}` | {_md_cell(t['desc'] or '-')} |")
+            fmods = "、".join(_md_code(_md_cell(x)) for x in t["features"])
+            lines.append(f"| {_md_code(_md_cell(t['name']))} | {fmods} | {_md_code(_md_cell(t['ops']))} | {_md_cell(t['desc'] or '-')} |")
+        if len(view["all_tables"]) > 60:
+            lines.append(f"\n> 注：共 {len(view['all_tables'])} 条，此处展示前 60 条。")
         lines.append("")
 
-    findings = ov.get("findings") or view.get("smells") or []
     if findings:
         lines += ["## 六、架构体检与值得注意的发现", ""]
         for it in findings:
@@ -664,7 +833,7 @@ def write_modules_md(view: dict[str, Any], out_dir: Path) -> None:
         "",
     ]
 
-    (out_dir / "MODULES.md").write_text("\n".join(lines), encoding="utf-8")
+    (out_dir / "MODULES.md").write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
 
 
 _VIEWER_SLOT = re.compile(r"__PAGE_TITLE__|__CODEMAP_JSON__")
@@ -697,7 +866,10 @@ def write_viewer_html(view: dict[str, Any], out_path: Path) -> None:
         # title of "__CODEMAP_JSON__" would swallow the payload.
         return title if match.group(0) == "__PAGE_TITLE__" else json_str
 
-    out_path.write_text(_VIEWER_SLOT.sub(fill, tpl), encoding="utf-8")
+    rendered = _VIEWER_SLOT.sub(fill, tpl)
+    if not rendered.endswith("\n"):
+        rendered += "\n"
+    out_path.write_text(rendered, encoding="utf-8")
 
 
 def render_all(codemap_data: dict[str, Any], out_dir: Path, stale_features: list[str] | None = None) -> dict[str, Any]:
@@ -714,7 +886,17 @@ def render_all(codemap_data: dict[str, Any], out_dir: Path, stale_features: list
     for stale_md in flows_dir.glob("*.md"):
         if stale_md.name not in active_flow_files:
             stale_md.unlink(missing_ok=True)
-    for feat in view["features"]:
-        write_feature_flow_md(feat, flows_dir / f"{feat['key']}.md")
+    feats = view["features"]
+    feature_names = {f["key"]: f.get("zh_name") or f["key"] for f in feats}
+    for idx, feat in enumerate(feats):
+        prev_feat = feats[idx - 1] if idx > 0 else None
+        next_feat = feats[idx + 1] if idx + 1 < len(feats) else None
+        write_feature_flow_md(
+            feat,
+            flows_dir / f"{feat['key']}.md",
+            prev_feat=prev_feat,
+            next_feat=next_feat,
+            feature_names=feature_names,
+        )
     write_viewer_html(view, out_dir / "codemap.html")
     return view
