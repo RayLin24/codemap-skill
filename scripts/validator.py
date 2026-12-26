@@ -25,11 +25,14 @@ VALID_TABLE_OPS = {"R", "W", "R/W", "W/R"}
 
 _CODE_LEAK_RE = re.compile(
     r"(?:(?<![A-Za-z0-9_])/[a-zA-Z0-9_-]+/[a-zA-Z0-9_/{}-]+"
-    r"|\b[a-zA-Z0-9_-]+\.(?:py|ts|tsx|js|jsx|vue|java|kt|go|sql)\b"
+    r"|\b[a-zA-Z0-9_-]+\.(?:py|ts|tsx|js|jsx|vue|java|kt|go|rs|rb|php|cs|sql)\b"
     r"|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\(\))"
 )
 _PLACEHOLDER_RE = re.compile(r"(?:\bTODO\s*[:：]|\bFIXME\s*[:：]?|\bTBD\b)", re.IGNORECASE)
 _SEQ_ARROW_RE = re.compile(r"(?:-->>|->>|-->|->|--x|-x)")
+_SEQ_BLOCK_OPEN_RE = re.compile(r"^\s*(?:alt|opt|loop|par|critical|break|rect)\b")
+_SEQ_BLOCK_END_RE = re.compile(r"^\s*end\b")
+_SENTENCE_SPLIT_RE = re.compile(r"[。？！；.!?;:\n]+")
 
 
 def _issue(level: str, file: str, field: str, message: str) -> dict[str, str]:
@@ -233,6 +236,47 @@ def _check_placeholder(text: Any, fname: str, field: str, issues: list[dict[str,
         )
 
 
+def _check_long_sentence(
+    text: Any,
+    fname: str,
+    field: str,
+    issues: list[dict[str, str]],
+    *,
+    max_len: int = 100,
+) -> None:
+    """Warn on overly long unbroken prose clauses (>100 chars) in non-draft narratives (#56)."""
+    if not isinstance(text, str) or len(text.strip()) <= max_len:
+        return
+    longest = max((len(seg.strip()) for seg in _SENTENCE_SPLIT_RE.split(text) if seg.strip()), default=0)
+    if longest > max_len:
+        issues.append(
+            _issue(
+                "warning",
+                fname,
+                field,
+                f"overly long unbroken sentence ({longest} chars > {max_len}); split into concise short sentences",
+            )
+        )
+
+
+def _check_sequence_blocks(seq: str) -> str | None:
+    """Check balanced alt/opt/loop/par/critical/break/rect vs end blocks in sequenceDiagram (#53)."""
+    depth = 0
+    for raw_ln in seq.splitlines():
+        ln = raw_ln.strip()
+        if not ln or ln.startswith("%%"):
+            continue
+        if _SEQ_BLOCK_OPEN_RE.match(ln):
+            depth += 1
+        elif _SEQ_BLOCK_END_RE.match(ln):
+            depth -= 1
+            if depth < 0:
+                return "sequence_mermaid has an unmatched 'end' without opening alt/opt/loop/par block"
+    if depth > 0:
+        return f"sequence_mermaid has {depth} unclosed block(s) missing 'end'"
+    return None
+
+
 def _validate_flow_nodes(
     nodes: Any,
     fname: str,
@@ -252,11 +296,17 @@ def _validate_flow_nodes(
             issues.append(_issue("error", fname, at, "flow entry must be an object"))
             continue
         kind = node.get("kind") or "step"
-        if kind not in VALID_FLOW_KINDS:
+        if not isinstance(kind, str) or kind not in VALID_FLOW_KINDS:
             issues.append(
                 _issue("error", fname, f"{at}.kind", f"invalid flow kind {kind!r}; expected step/decision/loop")
             )
             continue
+
+        actor = node.get("actor")
+        if actor is not None and actor != "" and (not isinstance(actor, str) or actor not in VALID_ACTORS):
+            issues.append(
+                _issue("warning", fname, f"{at}.actor", f"unknown actor {actor!r}; expected user/system/ai/external")
+            )
 
         if kind == "loop":
             if not node.get("title"):
@@ -270,6 +320,7 @@ def _validate_flow_nodes(
             if not is_draft:
                 for key in ("title", "desc"):
                     _check_placeholder(node.get(key), fname, f"{at}.{key}", issues)
+                _check_long_sentence(node.get("desc"), fname, f"{at}.desc", issues)
             _check_code_field(node.get("code"), fname, f"{at}.code", roots, file_cache, issues)
         elif kind == "decision":
             q = node.get("question") or node.get("title")
@@ -281,19 +332,18 @@ def _validate_flow_nodes(
                 _check_prose_leak(node.get(key), fname, f"{at}.{key}", issues)
                 if not is_draft:
                     _check_placeholder(node.get(key), fname, f"{at}.{key}", issues)
+            if not is_draft:
+                _check_long_sentence(node.get("desc"), fname, f"{at}.desc", issues)
             _check_code_field(node.get("code"), fname, f"{at}.code", roots, file_cache, issues)
         else:
             if not isinstance(node.get("title"), str) or not node["title"].strip():
                 issues.append(_issue("error", fname, f"{at}.title", "step node requires non-empty 'title'"))
-            actor = node.get("actor")
-            if actor is not None and actor != "" and actor not in VALID_ACTORS:
-                issues.append(
-                    _issue("warning", fname, f"{at}.actor", f"unknown actor {actor!r}; expected user/system/ai/external")
-                )
             for key in ("title", "desc", "why"):
                 _check_prose_leak(node.get(key), fname, f"{at}.{key}", issues)
                 if not is_draft:
                     _check_placeholder(node.get(key), fname, f"{at}.{key}", issues)
+            if not is_draft:
+                _check_long_sentence(node.get("desc"), fname, f"{at}.desc", issues)
             _check_code_field(node.get("code"), fname, f"{at}.code", roots, file_cache, issues)
 
 
@@ -335,6 +385,8 @@ def _validate_feature_narrative(
     roots: tuple[Path | None, Path | None, Path | None],
     file_cache: dict[Path, tuple[int, str]],
     issues: list[dict[str, str]],
+    *,
+    feature_meta: dict[str, Any] | None = None,
 ) -> None:
     if not isinstance(data, dict):
         issues.append(_issue("error", fname, "$", "root must be a JSON object"))
@@ -357,6 +409,7 @@ def _validate_feature_narrative(
         _check_prose_leak(one_liner, fname, "one_liner", issues)
         if not is_draft:
             _check_placeholder(one_liner, fname, "one_liner", issues)
+            _check_long_sentence(one_liner, fname, "one_liner", issues)
 
     if not is_draft:
         _check_placeholder(data.get("summary"), fname, "summary", issues)
@@ -415,6 +468,8 @@ def _validate_feature_narrative(
         for idx, item in enumerate(items):
             if isinstance(item, str):
                 _check_prose_leak(item, fname, f"{bucket}[{idx}]", issues)
+                if not is_draft:
+                    _check_long_sentence(item, fname, f"{bucket}[{idx}]", issues)
                 continue
             if not isinstance(item, dict):
                 issues.append(_issue("error", fname, f"{bucket}[{idx}]", "must be a string or object"))
@@ -433,6 +488,7 @@ def _validate_feature_narrative(
                 _check_prose_leak(desc, fname, f"{bucket}[{idx}].desc", issues)
                 if not is_draft:
                     _check_placeholder(desc, fname, f"{bucket}[{idx}].desc", issues)
+                    _check_long_sentence(desc, fname, f"{bucket}[{idx}].desc", issues)
             _check_code_field(item.get("code"), fname, f"{bucket}[{idx}].code", roots, file_cache, issues)
 
     glossary = data.get("glossary")
@@ -465,10 +521,13 @@ def _validate_feature_narrative(
                     issues.append(_issue("error", fname, at, "each key_step must be an object"))
                     continue
                 layer = st.get("layer")
-                if layer and layer not in VALID_LAYERS:
-                    issues.append(
-                        _issue("warning", fname, f"{at}.layer", f"unknown layer {layer!r}; expected one of {sorted(VALID_LAYERS)}")
-                    )
+                if layer is not None and layer != "":
+                    if not isinstance(layer, str) or layer not in VALID_LAYERS:
+                        issues.append(
+                            _issue("warning", fname, f"{at}.layer", f"unknown layer {layer!r}; expected one of {sorted(VALID_LAYERS)}")
+                        )
+                elif not is_draft:
+                    issues.append(_issue("warning", fname, f"{at}.layer", "key_step missing 'layer'"))
                 if st.get("file"):
                     _check_code_ref(st, fname, at, roots, file_cache, issues)
 
@@ -479,8 +538,12 @@ def _validate_feature_narrative(
         elif seq.strip():
             if not seq.lstrip().startswith("sequenceDiagram"):
                 issues.append(_issue("warning", fname, "sequence_mermaid", "should start with 'sequenceDiagram'"))
-            elif not _SEQ_ARROW_RE.search(seq):
-                issues.append(_issue("warning", fname, "sequence_mermaid", "sequence_mermaid has no message arrows (->>, ->, etc.)"))
+            else:
+                if not _SEQ_ARROW_RE.search(seq):
+                    issues.append(_issue("warning", fname, "sequence_mermaid", "sequence_mermaid has no message arrows (->>, ->, etc.)"))
+                block_err = _check_sequence_blocks(seq)
+                if block_err:
+                    issues.append(_issue("warning", fname, "sequence_mermaid", block_err))
 
     sm = data.get("state_machine")
     if sm is not None:
@@ -503,10 +566,14 @@ def _validate_feature_narrative(
             if isinstance(sm_mmd, str) and sm_mmd.strip():
                 if not sm_mmd.lstrip().startswith("stateDiagram"):
                     issues.append(_issue("warning", fname, "state_machine.mermaid", "should start with 'stateDiagram' or 'stateDiagram-v2'"))
-                elif "-->" not in sm_mmd:
-                    issues.append(_issue("warning", fname, "state_machine.mermaid", "state_machine.mermaid has no '-->' state transitions"))
+                else:
+                    if "-->" not in sm_mmd:
+                        issues.append(_issue("warning", fname, "state_machine.mermaid", "state_machine.mermaid has no '-->' state transitions"))
+                    if sm_mmd.count("{") != sm_mmd.count("}"):
+                        issues.append(_issue("warning", fname, "state_machine.mermaid", "state_machine.mermaid has unbalanced '{' / '}' composite state braces"))
 
     tables = data.get("tables")
+    nar_table_names: dict[str, str] = {}
     if tables is not None:
         if not isinstance(tables, list):
             issues.append(_issue("error", fname, "tables", "must be a list"))
@@ -515,6 +582,8 @@ def _validate_feature_narrative(
                 if not isinstance(tbl, dict) or not tbl.get("name"):
                     issues.append(_issue("warning", fname, f"tables[{idx}]", "each table entry should be an object with 'name'"))
                     continue
+                tname = str(tbl["name"]).strip()
+                nar_table_names[tname.lower()] = tname
                 ops = tbl.get("ops")
                 if ops is not None and ops != "":
                     if isinstance(ops, str):
@@ -536,6 +605,41 @@ def _validate_feature_narrative(
                     else:
                         _check_prose_leak(tdesc, fname, f"tables[{idx}].desc", issues)
                         _check_placeholder(tdesc, fname, f"tables[{idx}].desc", issues)
+
+    # Cross-check narrative tables against statically discovered DB tables (#55)
+    static_tables = (feature_meta or {}).get("tables") or {}
+    if not is_draft and isinstance(static_tables, dict) and static_tables:
+        static_low = {str(t).strip().lower(): str(t).strip() for t in static_tables if str(t).strip()}
+        if nar_table_names:
+            missing_static = [orig for low, orig in sorted(static_low.items()) if low not in nar_table_names]
+            unknown_nar = [orig for low, orig in sorted(nar_table_names.items()) if low not in static_low]
+            if missing_static:
+                issues.append(
+                    _issue(
+                        "warning",
+                        fname,
+                        "tables",
+                        f"static DB table(s) omitted from narrative: {', '.join(missing_static)}",
+                    )
+                )
+            if unknown_nar:
+                issues.append(
+                    _issue(
+                        "warning",
+                        fname,
+                        "tables",
+                        f"narrative cites table(s) not detected by static analysis: {', '.join(unknown_nar)}",
+                    )
+                )
+        elif tables is not None:
+            issues.append(
+                _issue(
+                    "warning",
+                    fname,
+                    "tables",
+                    f"narrative 'tables' is empty while static analysis detected: {', '.join(sorted(static_low.values()))}",
+                )
+            )
 
 
 def inspect_narrative_files(out_dir: Path, expected_features: list[str]) -> dict[str, list[str]]:
@@ -563,6 +667,11 @@ def inspect_narrative_files(out_dir: Path, expected_features: list[str]) -> dict
     return {"invalid": invalid, "orphans": orphans, "drafts": drafts}
 
 
+def _compute_file_quality(errors: int, warnings: int, *, is_draft: bool = False) -> int:
+    score = 100 - errors * 25 - warnings * 6 - (15 if is_draft else 0)
+    return max(0, min(100, score))
+
+
 def validate_codemap(out_dir: Path, codemap_data: dict[str, Any]) -> dict[str, Any]:
     """Validate all narratives in `out_dir/narrative/` against schema and source files."""
     nar_dir = out_dir / "narrative"
@@ -578,6 +687,7 @@ def validate_codemap(out_dir: Path, codemap_data: dict[str, Any]) -> dict[str, A
     issues: list[dict[str, str]] = []
     draft_files: list[str] = []
     checked_files = 0
+    checked_names: list[str] = []
     present_keys: set[str] = set()
 
     if not nar_dir.is_dir():
@@ -590,7 +700,8 @@ def validate_codemap(out_dir: Path, codemap_data: dict[str, Any]) -> dict[str, A
             "draft_files": [],
             "error_count": 0,
             "warning_count": len(issues),
-            "summary_by_file": {"narrative/": {"errors": 0, "warnings": len(issues)}},
+            "quality_score": 0 if expected_keys else 100,
+            "summary_by_file": {"narrative/": {"errors": 0, "warnings": len(issues), "quality_score": 0}},
             "issues": issues,
         }
 
@@ -599,6 +710,7 @@ def validate_codemap(out_dir: Path, codemap_data: dict[str, Any]) -> dict[str, A
         issues.append(_issue("warning", "_overview.json", "$", "overview narrative is missing"))
     else:
         checked_files += 1
+        checked_names.append("_overview.json")
         try:
             ov_data = json.loads(ov_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -612,6 +724,7 @@ def validate_codemap(out_dir: Path, codemap_data: dict[str, Any]) -> dict[str, A
         if p.name.startswith("_"):
             continue
         checked_files += 1
+        checked_names.append(p.name)
         if p.stem not in expected_set:
             issues.append(
                 _issue(
@@ -630,19 +743,41 @@ def validate_codemap(out_dir: Path, codemap_data: dict[str, Any]) -> dict[str, A
             continue
         if isinstance(fdata, dict) and fdata.get("_draft") is True:
             draft_files.append(p.name)
-        _validate_feature_narrative(fdata, p.name, roots, file_cache, issues)
+        _validate_feature_narrative(
+            fdata,
+            p.name,
+            roots,
+            file_cache,
+            issues,
+            feature_meta=features_map.get(p.stem),
+        )
 
     missing_features = [k for k in expected_keys if k not in present_keys]
     for mk in missing_features:
         issues.append(_issue("warning", f"{mk}.json", "$", f"narrative missing for feature {mk!r}"))
 
+    draft_set = set(draft_files)
     summary_by_file: dict[str, dict[str, int]] = {}
+    for fname in checked_names:
+        summary_by_file.setdefault(fname, {"errors": 0, "warnings": 0, "quality_score": 100})
     for it in issues:
-        bucket = summary_by_file.setdefault(it["file"], {"errors": 0, "warnings": 0})
+        bucket = summary_by_file.setdefault(it["file"], {"errors": 0, "warnings": 0, "quality_score": 100})
         if it["level"] == "error":
             bucket["errors"] += 1
         else:
             bucket["warnings"] += 1
+
+    for fname, bucket in summary_by_file.items():
+        bucket["quality_score"] = _compute_file_quality(
+            bucket["errors"],
+            bucket["warnings"],
+            is_draft=(fname in draft_set),
+        )
+
+    if summary_by_file:
+        overall_quality = round(sum(b["quality_score"] for b in summary_by_file.values()) / len(summary_by_file))
+    else:
+        overall_quality = 100
 
     error_count = sum(1 for it in issues if it["level"] == "error")
     warning_count = sum(1 for it in issues if it["level"] == "warning")
@@ -654,6 +789,7 @@ def validate_codemap(out_dir: Path, codemap_data: dict[str, Any]) -> dict[str, A
         "draft_files": sorted(draft_files),
         "error_count": error_count,
         "warning_count": warning_count,
+        "quality_score": overall_quality,
         "summary_by_file": summary_by_file,
         "issues": issues,
     }

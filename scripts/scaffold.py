@@ -19,22 +19,32 @@ from typing import Any
 
 
 def _detect_tech_stack(codemap_data: dict[str, Any]) -> list[str]:
-    """Infer coarse tech-stack & framework tags from analyzed file paths and repo metadata."""
+    """Infer coarse tech-stack & framework tags from analyzed file paths and repo manifests (#58)."""
     files: list[str] = []
+    repo_paths: list[Path] = []
     if codemap_data.get("mode") == "fullstack":
         for side in ("frontend", "backend"):
             r = codemap_data.get(side) or {}
             files.extend((r.get("file_to_feature") or {}).keys())
             for m in (r.get("modules") or {}).values():
                 files.extend(m.get("files") or [])
+            if r.get("repo"):
+                repo_paths.append(Path(r["repo"]))
     else:
         files.extend((codemap_data.get("file_to_feature") or {}).keys())
         for m in (codemap_data.get("modules") or {}).values():
             files.extend(m.get("files") or [])
+        if codemap_data.get("repo"):
+            repo_paths.append(Path(codemap_data["repo"]))
 
     suffixes = {Path(f).suffix.lower() for f in files if f}
     low_files = [f.replace("\\", "/").lower() for f in files if f]
     stack: list[str] = []
+
+    def _add(tag: str) -> None:
+        if tag not in stack:
+            stack.append(tag)
+
     for ext, label in (
         (".vue", "Vue"),
         (".svelte", "Svelte"),
@@ -45,16 +55,89 @@ def _detect_tech_stack(codemap_data: dict[str, Any]) -> list[str]:
         (".java", "Java"),
         (".kt", "Kotlin"),
         (".go", "Go"),
+        (".rs", "Rust"),
+        (".rb", "Ruby"),
+        (".php", "PHP"),
+        (".cs", "C#"),
+        (".graphql", "GraphQL"),
+        (".gql", "GraphQL"),
+        (".prisma", "Prisma"),
         (".sql", "SQL"),
     ):
-        if ext in suffixes and label not in stack:
-            stack.append(label)
+        if ext in suffixes:
+            _add(label)
+
     if any(f.endswith((".controller.ts", ".module.ts")) for f in low_files):
-        stack.append("NestJS")
-    if any("/app/api/" in f and f.endswith(("/route.ts", "/route.js")) for f in low_files):
-        stack.append("Next.js")
+        _add("NestJS")
+    if any(
+        ("/app/api/" in f and f.endswith(("/route.ts", "/route.js")))
+        or f.endswith(("/page.tsx", "/page.jsx", "/page.ts", "/page.js"))
+        for f in low_files
+    ):
+        _add("Next.js")
     if any("src/main/java" in f or "src/main/kotlin" in f for f in low_files):
-        stack.append("Spring Boot")
+        _add("Spring Boot")
+    if any(f.endswith("config/routes.rb") or ("app/controllers/" in f and f.endswith(".rb")) for f in low_files):
+        _add("Ruby on Rails")
+    if any(f.endswith("routes/api.php") or ("app/http/controllers/" in f and f.endswith(".php")) for f in low_files):
+        _add("Laravel")
+    if ".cs" in suffixes and any("controllers/" in f or f.endswith("program.cs") for f in low_files):
+        _add("ASP.NET Core")
+    if ".py" in suffixes and any(f.endswith(("urls.py", "manage.py", "wsgi.py")) for f in low_files):
+        _add("Django")
+    if any("schema.prisma" in f for f in low_files):
+        _add("Prisma")
+    if any("drizzle" in f for f in low_files):
+        _add("Drizzle")
+
+    # Lightweight inspection of root manifest files when repos are present on disk
+    for rp in repo_paths:
+        if not rp.is_dir():
+            continue
+        pkg = rp / "package.json"
+        if pkg.is_file():
+            try:
+                raw_pkg = pkg.read_text(encoding="utf-8", errors="replace").lower()
+                for token, label in (
+                    ('"express"', "Express"),
+                    ('"fastify"', "Fastify"),
+                    ('"hono"', "Hono"),
+                    ('"prisma"', "Prisma"),
+                    ('"@prisma/client"', "Prisma"),
+                    ('"drizzle-orm"', "Drizzle"),
+                    ('"graphql"', "GraphQL"),
+                    ('"@nestjs/core"', "NestJS"),
+                    ('"next"', "Next.js"),
+                    ('"nuxt"', "Nuxt"),
+                    ('"@sveltejs/kit"', "SvelteKit"),
+                ):
+                    if token in raw_pkg:
+                        _add(label)
+            except OSError:
+                pass
+        for py_manifest in ("pyproject.toml", "requirements.txt"):
+            pm = rp / py_manifest
+            if pm.is_file():
+                try:
+                    raw_py = pm.read_text(encoding="utf-8", errors="replace").lower()
+                    for token, label in (
+                        ("fastapi", "FastAPI"),
+                        ("django", "Django"),
+                        ("flask", "Flask"),
+                        ("litestar", "Litestar"),
+                        ("strawberry", "GraphQL"),
+                    ):
+                        if token in raw_py:
+                            _add(label)
+                except OSError:
+                    pass
+        if (rp / "Cargo.toml").is_file():
+            _add("Rust")
+        if (rp / "Gemfile").is_file():
+            _add("Ruby")
+        if (rp / "composer.json").is_file():
+            _add("PHP")
+
     return stack
 
 
@@ -189,8 +272,23 @@ def build_overview_scaffold(codemap_data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _entry_to_step(entry: dict[str, Any], *, layer: str, title: str, desc: str, repo_tag: str) -> dict[str, Any]:
+    step: dict[str, Any] = {
+        "title": title,
+        "layer": layer,
+        "plain_desc": desc,
+        "symbol": entry.get("handler") or "",
+        "file": entry["file"],
+    }
+    if entry.get("line"):
+        step["line"] = int(entry["line"])
+    if repo_tag:
+        step["repo"] = repo_tag
+    return step
+
+
 def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool, repo_role: str) -> dict[str, Any]:
-    """Build a source-grounded draft `<feature_key>.json` from static analysis facts."""
+    """Build a source-grounded draft `<feature_key>.json` from static analysis facts (#59, #60)."""
     zh_name = (feat.get("name_hints") or [key])[0]
     menu_group = (feat.get("menu_groups") or ["业务功能模块"])[0]
     be_tag = "be" if is_fullstack else ("fe" if repo_role == "frontend" else "")
@@ -198,9 +296,11 @@ def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool
 
     fe_pages = feat.get("fe_pages") or [c for c in feat.get("call_chains") or [] if c.get("kind") == "page"]
     be_apis = feat.get("be_apis") or [c for c in feat.get("call_chains") or [] if c.get("kind") == "api"]
+    be_jobs = feat.get("be_jobs") or [c for c in feat.get("call_chains") or [] if c.get("kind") == "job"]
+    be_graphql = feat.get("be_graphql") or [c for c in feat.get("call_chains") or [] if c.get("kind") == "graphql"]
     links = feat.get("fullstack_links") or []
 
-    # Collect starter key_steps from the richest full-stack link or API call tree
+    # Collect starter key_steps from full-stack link, API, GraphQL, or async job call tree
     key_steps: list[dict[str, Any]] = []
     if fe_pages:
         pg = fe_pages[0]
@@ -237,18 +337,73 @@ def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool
         if tree_steps:
             key_steps.extend(tree_steps)
         elif best_api.get("file"):
-            ep_step: dict[str, Any] = {
-                "title": "TODO：后台接收请求并处理",
-                "layer": "api",
-                "plain_desc": "TODO：说明接口如何校验并处理该请求。",
-                "symbol": best_api.get("handler") or "",
-                "file": best_api["file"],
-            }
-            if best_api.get("line"):
-                ep_step["line"] = int(best_api["line"])
-            if be_tag:
-                ep_step["repo"] = be_tag
-            key_steps.append(ep_step)
+            key_steps.append(
+                _entry_to_step(
+                    best_api,
+                    layer="api",
+                    title="TODO：后台接收请求并处理",
+                    desc="TODO：说明接口如何校验并处理该请求。",
+                    repo_tag=be_tag,
+                )
+            )
+    elif be_graphql:
+        best_gql = max(be_graphql, key=lambda ep: len(_walk_tree_steps(ep.get("tree"), be_tag)), default=be_graphql[0])
+        tree_steps = _walk_tree_steps(best_gql.get("tree"), be_tag, limit=6)
+        if tree_steps:
+            key_steps.extend(tree_steps)
+        elif best_gql.get("file"):
+            key_steps.append(
+                _entry_to_step(
+                    best_gql,
+                    layer="api",
+                    title="TODO：处理数据查询或变更请求",
+                    desc="TODO：说明该数据操作如何校验入参并返回结果。",
+                    repo_tag=be_tag,
+                )
+            )
+    elif be_jobs:
+        best_job = max(be_jobs, key=lambda ep: len(_walk_tree_steps(ep.get("tree"), be_tag)), default=be_jobs[0])
+        tree_steps = _walk_tree_steps(best_job.get("tree"), be_tag, limit=6)
+        if tree_steps:
+            key_steps.extend(tree_steps)
+        elif best_job.get("file"):
+            key_steps.append(
+                _entry_to_step(
+                    best_job,
+                    layer="service",
+                    title="TODO：后台定时或异步触发任务",
+                    desc="TODO：说明定时任务或消息消费者何时触发及处理内容。",
+                    repo_tag=be_tag,
+                )
+            )
+
+    # Also ground secondary GraphQL / async job entries when primary path was REST
+    existing_step_files = {(st.get("file"), int(st.get("line") or 0)) for st in key_steps}
+    if be_graphql and len(key_steps) < 7:
+        g0 = be_graphql[0]
+        if g0.get("file") and (g0["file"], int(g0.get("line") or 0)) not in existing_step_files:
+            key_steps.append(
+                _entry_to_step(
+                    g0,
+                    layer="api",
+                    title="TODO：处理图查询或变更入口",
+                    desc="TODO：说明该入口与常规接口的区别及处理逻辑。",
+                    repo_tag=be_tag,
+                )
+            )
+            existing_step_files.add((g0["file"], int(g0.get("line") or 0)))
+    if be_jobs and len(key_steps) < 8:
+        j0 = be_jobs[0]
+        if j0.get("file") and (j0["file"], int(j0.get("line") or 0)) not in existing_step_files:
+            key_steps.append(
+                _entry_to_step(
+                    j0,
+                    layer="service",
+                    title="TODO：后台异步或定时任务处理",
+                    desc="TODO：说明该后台任务的触发时机与兜底逻辑。",
+                    repo_tag=be_tag,
+                )
+            )
 
     # Build grounded flow starter steps from key_steps
     entry_codes = [
@@ -261,11 +416,16 @@ def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool
         for st in key_steps[2:4]
         if st.get("file")
     ]
+    is_job_only = bool(be_jobs and not be_apis and not be_graphql and not fe_pages)
     flow: list[dict[str, Any]] = [
         {
-            "actor": "user",
-            "title": f"发起{zh_name}操作",
-            "desc": "TODO：用大白话说明用户做了什么，系统先检查了什么。",
+            "actor": "system" if is_job_only else "user",
+            "title": f"定时或异步触发{zh_name}" if is_job_only else f"发起{zh_name}操作",
+            "desc": (
+                "TODO：用大白话说明后台任务何时自动触发，以及先拉取了哪些待处理数据。"
+                if is_job_only
+                else "TODO：用大白话说明用户做了什么，系统先检查了什么。"
+            ),
             "code": entry_codes,
         },
         {
@@ -275,6 +435,21 @@ def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool
             "code": core_codes or entry_codes,
         },
     ]
+    if be_jobs and not is_job_only:
+        j_first = be_jobs[0]
+        job_codes = (
+            [_make_code_ref(j_first["file"], int(j_first.get("line") or 0), j_first.get("handler", ""), be_tag, "异步任务")]
+            if j_first.get("file")
+            else []
+        )
+        flow.append(
+            {
+                "actor": "system",
+                "title": "后台异步任务跟进处理",
+                "desc": "TODO：说明异步任务或定时任务如何继续完成后续通知、汇总或补偿。",
+                "code": job_codes,
+            }
+        )
 
     tables_list = [
         {
@@ -284,6 +459,43 @@ def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool
         }
         for tbl, ops in sorted((feat.get("tables") or {}).items())
     ]
+
+    # Starter rules & glossary derived from detected statuses, tables, and externals (#60)
+    statuses = feat.get("statuses") or []
+    externals = feat.get("external_services") or []
+    starter_rules: list[dict[str, Any]] = []
+    starter_glossary: list[dict[str, str]] = []
+    first_code = entry_codes[0] if entry_codes else None
+
+    if statuses:
+        rule_item: dict[str, Any] = {
+            "title": "状态流转前置约束",
+            "desc": "TODO：说明单据或任务在各状态之间允许的流转条件，以及非法状态时的拦截方式。",
+        }
+        if first_code:
+            rule_item["code"] = first_code
+        starter_rules.append(rule_item)
+        for st_val in statuses[:3]:
+            st_s = str(st_val).strip()
+            if st_s:
+                starter_glossary.append(
+                    {"term": st_s, "plain": "TODO：用一句通俗中文解释该业务状态的含义。"}
+                )
+    elif tables_list:
+        rule_item = {
+            "title": "核心数据写入与一致性校验",
+            "desc": "TODO：说明保存核心业务记录前的必填校验、幂等或并发保护规则。",
+        }
+        if first_code:
+            rule_item["code"] = first_code
+        starter_rules.append(rule_item)
+
+    for ext in externals[:2]:
+        ext_s = str(ext).strip()
+        if ext_s and all(g["term"].lower() != ext_s.lower() for g in starter_glossary):
+            starter_glossary.append(
+                {"term": ext_s, "plain": "TODO：说明该外部能力在本模块中承担什么职责。"}
+            )
 
     payload: dict[str, Any] = {
         "_draft": True,
@@ -298,9 +510,9 @@ def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool
         ],
         "example": "TODO：举一个具体的人物与数字例子，把完整业务跑一遍。",
         "flow": flow,
-        "rules": [],
+        "rules": starter_rules,
         "pitfalls": [],
-        "glossary": [],
+        "glossary": starter_glossary,
         "key_steps": key_steps,
         "tables": tables_list,
     }
@@ -309,7 +521,6 @@ def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool
     if seq_mmd:
         payload["sequence_mermaid"] = seq_mmd
 
-    statuses = feat.get("statuses") or []
     if statuses:
         sm_obj: dict[str, Any] = {
             "states": [{"code": s, "desc": "TODO：说明该状态的业务含义"} for s in statuses[:12]],
@@ -319,7 +530,6 @@ def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool
             sm_obj["mermaid"] = sm_mmd
         payload["state_machine"] = sm_obj
 
-    externals = feat.get("external_services") or []
     if externals:
         payload["external_deps"] = list(externals)
 
