@@ -13,12 +13,13 @@ narratives.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 
 def _detect_tech_stack(codemap_data: dict[str, Any]) -> list[str]:
-    """Infer coarse tech-stack tags from analyzed file suffixes and repo metadata."""
+    """Infer coarse tech-stack & framework tags from analyzed file paths and repo metadata."""
     files: list[str] = []
     if codemap_data.get("mode") == "fullstack":
         for side in ("frontend", "backend"):
@@ -32,9 +33,11 @@ def _detect_tech_stack(codemap_data: dict[str, Any]) -> list[str]:
             files.extend(m.get("files") or [])
 
     suffixes = {Path(f).suffix.lower() for f in files if f}
+    low_files = [f.replace("\\", "/").lower() for f in files if f]
     stack: list[str] = []
     for ext, label in (
         (".vue", "Vue"),
+        (".svelte", "Svelte"),
         (".tsx", "React / TypeScript"),
         (".jsx", "React"),
         (".ts", "TypeScript"),
@@ -46,7 +49,62 @@ def _detect_tech_stack(codemap_data: dict[str, Any]) -> list[str]:
     ):
         if ext in suffixes and label not in stack:
             stack.append(label)
+    if any(f.endswith((".controller.ts", ".module.ts")) for f in low_files):
+        stack.append("NestJS")
+    if any("/app/api/" in f and f.endswith(("/route.ts", "/route.js")) for f in low_files):
+        stack.append("Next.js")
+    if any("src/main/java" in f or "src/main/kotlin" in f for f in low_files):
+        stack.append("Spring Boot")
     return stack
+
+
+def _starter_sequence_mermaid(key_steps: list[dict[str, Any]]) -> str:
+    """Build a valid starter sequenceDiagram when key_steps traverses 2+ architectural layers."""
+    layer_alias = {
+        "frontend": ("FE", "前端页面"),
+        "fe_api": ("FEAPI", "前端请求"),
+        "api": ("API", "后端接口"),
+        "service": ("SVC", "业务服务"),
+        "domain": ("DOM", "领域规则"),
+        "db": ("DB", "数据库仓储"),
+        "external": ("EXT", "外部服务"),
+        "core": ("CORE", "基础支撑"),
+    }
+    ordered_parts: list[tuple[str, str]] = []
+    seen_pids: set[str] = set()
+    step_pids: list[tuple[str, str]] = []
+    for st in key_steps[:6]:
+        pid, plabel = layer_alias.get(str(st.get("layer") or "service"), ("SVC", "业务服务"))
+        if pid not in seen_pids:
+            seen_pids.add(pid)
+            ordered_parts.append((pid, plabel))
+        step_pids.append((pid, str(st.get("symbol") or Path(str(st.get("file") or "")).name or "处理")))
+    if len(ordered_parts) < 2:
+        return ""
+    lines = ["sequenceDiagram"]
+    for pid, plabel in ordered_parts:
+        lines.append(f"  participant {pid} as {plabel}")
+    emitted = 0
+    for (p1, _), (p2, sym2) in zip(step_pids, step_pids[1:], strict=False):
+        if p1 != p2:
+            lines.append(f"  {p1}->>{p2}: {sym2}")
+            emitted += 1
+    if emitted == 0:
+        lines.append(f"  {ordered_parts[0][0]}->>{ordered_parts[1][0]}: 发起请求")
+    lines.append(f"  {ordered_parts[-1][0]}-->>{ordered_parts[0][0]}: 返回结果")
+    return "\n".join(lines)
+
+
+def _starter_state_mermaid(statuses: list[str]) -> str:
+    clean = [re.sub(r"[^A-Za-z0-9_.-]+", "_", str(s)).strip("_") for s in statuses[:8]]
+    clean = [c for c in clean if c]
+    if len(clean) < 2:
+        return ""
+    lines = ["stateDiagram-v2", f"  [*] --> {clean[0]}"]
+    for a, b in zip(clean, clean[1:], strict=False):
+        lines.append(f"  {a} --> {b}")
+    lines.append(f"  {clean[-1]} --> [*]")
+    return "\n".join(lines)
 
 
 def _walk_tree_steps(tree: dict[str, Any] | None, repo_tag: str, limit: int = 8) -> list[dict[str, Any]]:
@@ -247,11 +305,19 @@ def build_feature_scaffold(key: str, feat: dict[str, Any], *, is_fullstack: bool
         "tables": tables_list,
     }
 
+    seq_mmd = _starter_sequence_mermaid(key_steps)
+    if seq_mmd:
+        payload["sequence_mermaid"] = seq_mmd
+
     statuses = feat.get("statuses") or []
     if statuses:
-        payload["state_machine"] = {
+        sm_obj: dict[str, Any] = {
             "states": [{"code": s, "desc": "TODO：说明该状态的业务含义"} for s in statuses[:12]],
         }
+        sm_mmd = _starter_state_mermaid(statuses)
+        if sm_mmd:
+            sm_obj["mermaid"] = sm_mmd
+        payload["state_machine"] = sm_obj
 
     externals = feat.get("external_services") or []
     if externals:

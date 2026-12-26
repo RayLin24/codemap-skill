@@ -46,23 +46,30 @@ def _parse_major(version_text: str) -> int | None:
 
 
 def find_chrome_binary() -> str | None:
-    """Locate Chrome/Chromium using the same conventions as vendor/xfg-coding-map/scripts/render-map.mjs."""
-    for name in ("google-chrome", "chromium", "chromium-browser"):
+    """Locate Chrome/Chromium/Edge using env override and standard platform paths."""
+    for env_key in ("CODEMAP_CHROME", "CHROME_PATH", "CHROME_BIN"):
+        env_val = (os.environ.get(env_key) or "").strip()
+        if env_val and Path(env_val).is_file():
+            return env_val
+    for name in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"):
         found = shutil.which(name)
         if found:
             return found
     candidates = [
         Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
         Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+        Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
         Path("/usr/bin/google-chrome"),
         Path("/usr/bin/chromium"),
         Path("/usr/bin/chromium-browser"),
+        Path("/usr/bin/microsoft-edge"),
     ]
     if sys.platform == "win32":
         candidates.extend(
             [
                 Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe",
                 Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+                Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
             ]
         )
     for path in candidates:
@@ -77,8 +84,113 @@ def _uv_install_hint() -> str:
     return "curl -LsSf https://astral.sh/uv/install.sh | sh"
 
 
-def run_doctor(skill_root: Path | None = None) -> dict[str, Any]:
-    """Inspect runtime tools, versions, and bundled skill files."""
+def _check_repo_readiness(repo: Path, out_dir: Path | None = None) -> list[dict[str, Any]]:
+    """Inspect a target repository's .codemap state, git exclude, and narrative JSON health."""
+    import json
+
+    repo = repo.resolve()
+    target_out = (out_dir or (repo / ".codemap")).resolve()
+    repo_checks: list[dict[str, Any]] = []
+
+    cm_path = target_out / "codemap.json"
+    if not cm_path.is_file():
+        repo_checks.append(
+            {
+                "name": "repo.codemap",
+                "status": "warn",
+                "required": False,
+                "version": "",
+                "path": str(cm_path),
+                "detail": "codemap.json not found; run `codemap.py analyze` first",
+                "hint": f"python scripts/codemap.py analyze {repo}",
+            }
+        )
+    else:
+        try:
+            data = json.loads(cm_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            repo_checks.append(
+                {
+                    "name": "repo.codemap",
+                    "status": "error",
+                    "required": False,
+                    "version": "",
+                    "path": str(cm_path),
+                    "detail": f"corrupt codemap.json: {exc}",
+                    "hint": f"Re-run `python scripts/codemap.py analyze {repo} --force`",
+                }
+            )
+        else:
+            mode = data.get("mode", "single")
+            feats = list((data.get("unified_features") if mode == "fullstack" else data.get("features")) or {})
+            repo_checks.append(
+                {
+                    "name": "repo.codemap",
+                    "status": "ok",
+                    "required": False,
+                    "version": f"{mode}, {len(feats)} features",
+                    "path": str(cm_path),
+                    "detail": f"analyzed at {data.get('generated_at') or 'unknown'}",
+                    "hint": "",
+                }
+            )
+            nar_dir = target_out / "narrative"
+            bad_json: list[str] = []
+            if nar_dir.is_dir():
+                for nf in sorted(nar_dir.glob("*.json")):
+                    try:
+                        parsed = json.loads(nf.read_text(encoding="utf-8"))
+                        if not isinstance(parsed, dict):
+                            bad_json.append(nf.name)
+                    except (OSError, json.JSONDecodeError):
+                        bad_json.append(nf.name)
+            repo_checks.append(
+                {
+                    "name": "repo.narratives",
+                    "status": "error" if bad_json else "ok",
+                    "required": False,
+                    "version": f"{len(list(nar_dir.glob('*.json'))) if nar_dir.is_dir() else 0} file(s)",
+                    "path": str(nar_dir),
+                    "detail": (
+                        f"corrupt narrative JSON: {', '.join(bad_json)}"
+                        if bad_json
+                        else "all narrative JSON files parse cleanly"
+                    ),
+                    "hint": "" if not bad_json else "Fix invalid JSON syntax and run `codemap.py validate`",
+                }
+            )
+
+    git_exclude = repo / ".git" / "info" / "exclude"
+    if (repo / ".git").exists():
+        has_excl = False
+        if git_exclude.is_file():
+            try:
+                has_excl = ".codemap" in git_exclude.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                has_excl = False
+        repo_checks.append(
+            {
+                "name": "repo.git_exclude",
+                "status": "ok" if has_excl else "info",
+                "required": False,
+                "version": "",
+                "path": str(git_exclude),
+                "detail": ".codemap/ excluded via .git/info/exclude"
+                if has_excl
+                else ".codemap/ not yet recorded in .git/info/exclude (added automatically on analyze)",
+                "hint": "",
+            }
+        )
+    return repo_checks
+
+
+def run_doctor(
+    skill_root: Path | None = None,
+    *,
+    repo: Path | None = None,
+    out_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Inspect runtime tools, versions, bundled skill files, and optional target repo."""
     root = (skill_root or SKILL_ROOT).resolve()
     checks: list[dict[str, Any]] = []
 
@@ -181,7 +293,12 @@ def run_doctor(skill_root: Path | None = None) -> dict[str, Any]:
         }
     )
 
-    core_ok = all(c["status"] == "ok" for c in checks if c["required"])
+    if repo is not None:
+        checks.extend(_check_repo_readiness(repo, out_dir))
+
+    core_ok = all(c["status"] == "ok" for c in checks if c["required"]) and not any(
+        c["status"] == "error" for c in checks
+    )
     capabilities = {
         "analyze_ast": bool(py_ok and uvx_path),
         "render_viewer": bool(py_ok and not missing_assets),
