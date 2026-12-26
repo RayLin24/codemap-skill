@@ -5,8 +5,9 @@
 脚本路径：`<skill-dir>/scripts/codemap.py`（将 `<skill-dir>` 替换为本技能实际安装目录，例如 `~/.claude/skills/codemap` 或 `~/.agents/skills/codemap`）。
 
 ```bash
-# 0. 环境与打包资源自检（Python / uvx / git / Node / Chrome / templates & vendor）
-python "<skill-dir>/scripts/codemap.py" doctor [--json]
+# 0. 查看版本号，以及环境 / 打包资源 / 可选目标仓库自检（支持 CODEMAP_CHROME 等环境变量）
+python "<skill-dir>/scripts/codemap.py" --version
+python "<skill-dir>/scripts/codemap.py" doctor ["<仓库路径>"] [--out "<目录>"] [--json]
 
 # 1. 静态建图、幽灵边清洗、前后端自动配对、提取调用树与库表、生成初始看板
 python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>"
@@ -20,23 +21,28 @@ python "<skill-dir>/scripts/codemap.py" analyze "<主目录>" --frontend "<前�
 # 跳过 AST 重扫，仅重跑规则提取与调用树聚合（秒级）
 python "<skill-dir>/scripts/codemap.py" analyze "<仓库路径>" --skip-graphify
 
-# 1.5 生成带真实 file:line 锚点的草稿 narrative/*.json（不覆盖已有文件；--force 强制覆盖）
+# 1.5 生成带真实 file:line 锚点与起始 Mermaid 的草稿 narrative/*.json（不覆盖已有文件；--force 强制覆盖）
 python "<skill-dir>/scripts/codemap.py" scaffold "<仓库路径>" [--feature <key>] [--force] [--json]
 
 # 2. 合并 narrative/*.json 编译 MODULES.md、flows/*.md 和 codemap.html
 python "<skill-dir>/scripts/codemap.py" render "<仓库路径>"
 
-# 3. 导出指定模块或接口的多跳调用树、全栈配对与库表（--json 输出结构化结果）
-python "<skill-dir>/scripts/codemap.py" trace "<feature_key 或 URL 片段>" --repo "<仓库路径>" [--json]
+# 3. 快速列举模块、全局检索（功能/页面/接口/调用树符号/文件/库表）与架构指标统计
+python "<skill-dir>/scripts/codemap.py" list "<仓库路径>" [--json]
+python "<skill-dir>/scripts/codemap.py" search "<关键词>" --repo "<仓库路径>" [--limit 20] [--json]
+python "<skill-dir>/scripts/codemap.py" stats "<仓库路径>" [--json]
 
-# 4. 反向追踪改动爆炸半径（直达受影响后端接口与前端页面）
+# 4. 导出指定模块或接口的多跳调用树、全栈配对与库表
+python "<skill-dir>/scripts/codemap.py" trace "<feature_key 或 URL 片段>" --repo "<仓库路径>" [--limit 5] [--max-lines 14] [--tables-only] [--json]
+
+# 5. 反向追踪改动爆炸半径（直达受影响后端接口、前端页面与数据库表）
 python "<skill-dir>/scripts/codemap.py" impact "<符号名 或 文件::符号>" --repo "<仓库路径>" --depth 4 [--json]
 
-# 5. 检查图谱覆盖度、草稿文件与 Git 变更过期模块
+# 6. 检查图谱覆盖度、校验精讲、组合 CI 门禁 check 或清理可再生缓存（始终保留 narrative/）
 python "<skill-dir>/scripts/codemap.py" status "<仓库路径>" [--json]
-
-# 6. 校验 narrative/*.json 结构与源码文件/行号真实性（--strict 将警告与草稿视为失败）
 python "<skill-dir>/scripts/codemap.py" validate "<仓库路径>" [--strict] [--json]
+python "<skill-dir>/scripts/codemap.py" check "<仓库路径>" [--strict] [--json]
+python "<skill-dir>/scripts/codemap.py" clean "<仓库路径>" [--graphs] [--xfg] [--dry-run] [--json]
 ```
 
 ## Narrative JSON Schema
@@ -179,22 +185,23 @@ python "<skill-dir>/scripts/codemap.py" validate "<仓库路径>" [--strict] [--
 
 ## 静态引擎支持的技术栈特性
 
-- **Python (FastAPI / Flask)**：`APIRouter(prefix, tags)`、全局 `api_prefix` 拼接、`Depends(...)` 依赖注入链路补充、仓储默认表名变量 + SQL/ORM 表读写提取、状态常量/Enum 识别。
-- **Java / Kotlin (Spring Boot + Maven 多模块 + MyBatis / JPA)**：多模块 `*/src/main/java` 源码根识别、包路径剥离前缀还原 `controller/service/mapper` 层、类级+方法级 `@RequestMapping(method = RequestMethod.*)` 拼接、Kotlin `fun`/`suspend fun` 与 Java 包级私有方法解析、`Service 接口 → ServiceImpl`（含 Kotlin `: Interface`）自动穿透桥接、`Mapper.xml` & `@TableName/@Table` 数据库表读写提取。
-- **TypeScript / JavaScript / Vue / React / NestJS**：括号栈递归解析嵌套对象路由（支持静态 ES `import`、`React.lazy` 与懒加载箭头函数）与 React Router JSX `<Route>` 树；axios & 原生 `fetch()` / `window.fetch()` 常量插值还原；NestJS `@Controller` + `@Get/@Post/@Put/@Delete/@Patch/@All` 后端路由提取；反引号 SQL 模板与 TypeORM `@Entity` 识别；入口向下可达性染色。
-- **Go**：Gin / Echo / Fiber 路由与 GORM `TableName()` 表名映射识别。
-- **Import 作用域门控剪枝**：拦截无导入路径支撑的跨文件同名函数误连（如 `run()`、`load()`、`startPolling()`），自动折叠 `_ok()`、`oper_log`、`asRecord()` 等通用横切噪音节点。
+- **Python (FastAPI / Flask / Django)**：`APIRouter(prefix, tags)`（含位置参数 `APIRouter("/orders")`）、`FastAPI(root_path=...)`、`include_router` / Django `include` 挂载前缀解析、Flask/FastAPI `methods=[...]`、`add_api_route` / `add_url_rule`、Django `urlpatterns`（`path`/`re_path`）、大小写无关全局 `API_V1_STR`/`api_prefix`/`root_path` 拼接、`Depends(...)` 与 `Annotated[T, Depends(...)]` 注入链路、SQLAlchemy `__tablename__` / `Table(...)` / Django `Meta.db_table` + SQL/ORM 表读写、`AnnAssign` / `Enum` / `Literal` 状态常量识别。
+- **Java / Kotlin (Spring Boot + JAX-RS + Maven/Gradle 多模块 + MyBatis / JPA)**：多模块 `*/src/main/java` 与 `*/src/main/kotlin` 源码根识别、多类文件解析、Spring 多路径与多方法数组、JAX-RS `@Path` + `@GET`/`@POST`/`@PUT`/`@DELETE`/`@PATCH`、Kotlin `fun`/`suspend fun` 与同目录包调用保留、`Service 接口 → ServiceImpl`（含 Kotlin `: Interface`）自动穿透桥接、`Mapper.xml` & `@TableName/@Table` 数据库表读写提取。
+- **TypeScript / JavaScript / Vue / React / Svelte / Next.js / NestJS / Express / Fastify / Hono**：嵌套对象路由、`createBrowserRouter` / `useRoutes` 与 React Router JSX `<Route>`；Next.js App Router (`route.ts`) & Pages Router (`pages/api/*`)；Express/Fastify/Hono（含 `app.use` 挂载与链式 `.route()`）；NestJS `@Controller`；`axios.create({ baseURL })`、`fetch()`、Nuxt `useFetch`/`$fetch` 与 `ky`；Prisma / Drizzle / Mongoose / TypeORM / 反引号 SQL 模板表读写；`index.tsx/jsx/mjs` 重导出桶与 gRPC/GraphQL/WS/Payment/ES/ClickHouse/Mongo 外部服务提示。
+- **Go**：Gin / Echo / Fiber / Chi / `net/http`（含 `r.Group()` / `r.Route()` / `http.HandleFunc`）、同包目录调用保留与 GORM `TableName()` 表名映射识别。
+- **Import 作用域门控剪枝与分层体检**：拦截无导入路径支撑的跨文件同名函数误连（如 `run()`、`load()`、`startPolling()`），自动折叠通用横切噪音节点，检测跨层循环依赖（`circular_layer`）并统计未匹配前后端接口数量。
 
 ## 常见排障
 
 | 现象 | 处理 |
 |---|---|
-| 不确定本机缺什么工具或资产 | 运行 `python "<skill-dir>/scripts/codemap.py" doctor` 一键检查 Python / `uvx` / `git` / Node / Chrome 及打包模板文件 |
+| 不确定本机缺什么工具或资产 | 运行 `python "<skill-dir>/scripts/codemap.py" doctor ["<仓库路径>"]` 一键检查 Python / `uvx` / `git` / Node / Chrome、打包模板文件及目标仓库图谱状态（可通过 `CODEMAP_CHROME` / `CHROME_PATH` / `CHROME_BIN` 指定浏览器路径） |
 | `uvx not found` | Windows 执行 `winget install astral-sh.uv`，macOS/Linux 执行 `curl -LsSf https://astral.sh/uv/install.sh | sh` 后重开终端 |
+| 超大仓库 AST 扫描超时 | 设置环境变量 `CODEMAP_AST_TIMEOUT=<秒数>`（默认 `300`，设为 `0` 关闭超时） |
 | 某业务目录被默认排除 | 加 `--no-default-excludes` 或调整 `--exclude` |
 | 前后端没有自动配对 | 显式传入 `--frontend "<前端路径>" --backend "<后端路径>"` |
-| 修改了规则或代码删减后想完全重建 | 加 `--force` 全量重建 AST 缓存 |
-| 浏览器点代码链接没唤起编辑器 | 切换网页看板右上角的编辑器下拉菜单（`PyCharm + WebStorm` / `PyCharm` / `WebStorm` / `IntelliJ IDEA` / `Cursor` / `VS Code` / `Antigravity`）；若为 Windows 独立安装的 JetBrains IDE 首次使用，执行一次 `python "<skill-dir>/scripts/codemap.py" register-ide` 注册用户级协议（可用 `--uninstall` 卸载） |
+| 修改了规则或代码删减后想完全重建 | 加 `--force` 全量重建 AST 缓存，或用 `clean --graphs` 清理缓存（保留 `narrative/`） |
+| 浏览器点代码链接没唤起编辑器 | 切换网页看板右上角的编辑器下拉菜单（`PyCharm + WebStorm` / `PyCharm` / `WebStorm` / `IntelliJ IDEA` / `GoLand` / `Cursor` / `VS Code` / `Antigravity`）；Windows 执行 `python "<skill-dir>/scripts/codemap.py" register-ide` 注册用户级协议（可用 `--uninstall` 卸载），Linux 可用 `python "<skill-dir>/scripts/open_jetbrains.py" --print-desktop <scheme>` 生成 `.desktop` 协议处理器 |
 | `node` 缺失，三栏图建不出来 | 安装 Node.js 后再跑 `map`。只跑 `analyze` / `render` 不需要 Node |
 | 三栏图打开是空白 | HTML 必须和同级 `vendor/mermaid.min.js` 一起拷贝。引擎不走 CDN |
 | S2 报没有 diff | `--baseline` 和当前 ref 之间要有提交。基线写进副标题的 git 信息来自最近一次 `analyze` |
@@ -204,7 +211,7 @@ python "<skill-dir>/scripts/codemap.py" validate "<仓库路径>" [--strict] [--
 附加命令，不改 `templates/viewer_template.html`，也不改 `codemap.html` 的搜索和点击跳转。
 
 ```bash
-python "<skill-dir>/scripts/codemap.py" map "<仓库路径>" [--scenario s1|s2|s3|s4|s5] [--feature <键>] [--baseline <git-ref>] [--current HEAD] [--data <map.json>] [--slug <slug>] [--force]
+python "<skill-dir>/scripts/codemap.py" map "<仓库路径>" [--scenario s1|s2|s3|s4|s5] [--feature <键>] [--baseline <git-ref>] [--current HEAD] [--data <map.json>] [--slug <slug>] [--force] [--json]
 python "<skill-dir>/scripts/codemap.py" render "<仓库路径>" --map
 ```
 

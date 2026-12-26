@@ -12,6 +12,8 @@
     "SKILL.md",
     "reference.md",
     "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
     "NOTICE",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
@@ -53,19 +55,19 @@
     ]
   },
   "supported_stacks": [
-    "Python (FastAPI / Flask)",
-    "Java / Kotlin (Spring Boot + Maven multi-module + MyBatis / JPA)",
-    "TypeScript / JavaScript / Vue / React / NestJS (nested & JSX router + axios/fetch + TypeORM/SQL)",
-    "Go (Gin / Echo / Fiber + GORM)"
+    "Python (FastAPI / Flask / Django urlpatterns + include_router + Annotated Depends + SQLAlchemy / Django ORM)",
+    "Java / Kotlin (Spring Boot multi-module & multi-path/method arrays + JAX-RS + MyBatis / JPA)",
+    "TypeScript / JavaScript / Vue / React / Svelte / Next.js / NestJS / Express / Fastify / Hono (nested/JSX/createBrowserRouter + axios/fetch/$fetch/ky + Prisma / Drizzle / Mongoose / TypeORM / SQL)",
+    "Go (Gin / Echo / Fiber / Chi / net/http + r.Group + GORM)"
   ],
   "platform_support": {
-    "cli_analyze_render_trace_impact_status": [
+    "cli_commands": [
       "Windows",
       "macOS",
       "Linux"
     ],
-    "viewer_html": "Any modern browser (zero external CDN requests; offline single-file HTML with print/PDF layout)",
-    "register_ide": "Windows only for HKCU registry registration (winreg); open_jetbrains.py executable discovery supports Windows, macOS, and Linux"
+    "viewer_html": "Any modern browser (zero external CDN requests; offline single-file HTML with keyboard shortcuts, dependency SVG, Markdown export, and print/PDF layout)",
+    "register_ide": "Windows HKCU registry registration for pycharm://, webstorm://, idea://, goland:// (winreg); Linux XDG .desktop generator via open_jetbrains.py --print-desktop <scheme>; executable discovery supports Windows, macOS, and Linux"
   },
   "license": "Apache-2.0"
 }

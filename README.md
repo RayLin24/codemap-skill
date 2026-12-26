@@ -23,28 +23,31 @@ codemap/
 ├── SKILL.md                  # Agent 技能主指令（工作流路由与写作规范）
 ├── reference.md              # CLI 参数、Narrative JSON Schema 与排障参考
 ├── README.md                 # 本说明文档
+├── CHANGELOG.md              # 版本变更记录
+├── CONTRIBUTING.md           # 贡献指南与质量门禁说明
 ├── THIRD_PARTY_NOTICES.md    # 第三方依赖与图标署名说明
 ├── manifest.json             # 技能清单与兼容边界描述
 ├── scripts/
-│   ├── codemap.py            # CLI 入口：analyze / render / trace / impact / status / validate / scaffold / doctor / map / register-ide
-│   ├── callgraph.py          # 幽灵边清洗、模块切分、调用树提取与全栈关联
-│   ├── extractors.py         # Python / Java / Kotlin / NestJS / Vue / React / Go / SQL 路由与表读写提取
-│   ├── render.py             # MODULES.skeleton.md / MODULES.md / flows/*.md / codemap.html 编译
-│   ├── validator.py          # narrative/*.json 结构、草稿标记与源码行号防幻觉校验
-│   ├── scaffold.py           # 基于 codemap.json 生成带真实行号锚点的 narrative 草稿骨架
-│   ├── doctor.py             # 运行环境与内置资源自检诊断（Python / uvx / git / Node / Chrome）
+│   ├── codemap.py            # CLI 入口：analyze / render / list / search / stats / check / clean / trace / impact / status / validate / scaffold / doctor / map / register-ide
+│   ├── callgraph.py          # 幽灵边清洗、模块切分、调用树提取、环检测与全栈关联
+│   ├── extractors.py         # Python / Django / JS / TS / Next.js / Express / NestJS / Java / Kotlin / JAX-RS / Go / ORM 规则提取
+│   ├── render.py             # MODULES.skeleton.md / MODULES.md（含 TOC 与依赖图） / flows/*.md / codemap.html 编译
+│   ├── validator.py          # narrative/*.json 结构、草稿标记、符号落点、Mermaid/库表与去术语防幻觉校验
+│   ├── scaffold.py           # 基于 codemap.json 生成带真实行号锚点与起始 Mermaid 的 narrative 草稿骨架
+│   ├── doctor.py             # 运行环境、内置资源与可选目标仓库自检诊断（Python / uvx / git / Node / Chrome）
 │   ├── xfg_map.py            # 从 codemap.json / narrative / git diff 生成三栏图 JSON
-│   └── open_jetbrains.py     # 跨平台（Windows/macOS/Linux）JetBrains IDE 定位与 Windows URI 协议注册
+│   └── open_jetbrains.py     # 跨平台 JetBrains IDE 定位、Linux .desktop 生成与 Windows URI 协议注册
 ├── templates/
-│   └── viewer_template.html  # 离线交互式网页看板模板（无外部 CDN，支持打印/PDF 与过期标记）
+│   └── viewer_template.html  # 离线交互式网页看板模板（无外部 CDN，快捷键、帮助弹窗、草稿/关注筛选、依赖 SVG、Markdown 导出、打印/PDF）
 ├── vendor/xfg-coding-map/    # 三栏图引擎（MIT，作者 xiaofuge；见 NOTICE）
 ├── examples/
 │   └── toy-fullstack/        # 虚构玩具示例（用于演示与验证）
 └── tests/
-    ├── run_all.py            # 统一测试与清单完整性校验入口（支持 --fast）
+    ├── run_all.py            # 统一测试与清单/模板完整性校验入口（支持 --fast）
     ├── security_boundaries_test.py # 路径穿越 / XSS / Git Ref / IDE URI 安全边界测试
     ├── improvements_test.py  # Monorepo 变更检测、CLI 查询、校验器与渲染回归测试
-    ├── round2_enhancements_test.py # 新一代提取器、doctor/scaffold、JSON 输出、打印/过期标记与 xfg 回归测试
+    ├── round2_enhancements_test.py # 提取器、doctor/scaffold、JSON 输出、打印/过期标记与 xfg 回归测试
+    ├── round3_100_test.py    # v1.2.0 百项改进全量回归测试（提取器/调用图/CLI/校验器/渲染/看板/xfg/安全）
     ├── smoke_test.py         # 基于玩具示例的端到端冒烟测试
     └── xfg_map_test.py       # 三栏图 S1–S5 与上游校验器端到端测试
 ```
@@ -75,8 +78,9 @@ codemap/
 ## 快速开始（CLI）
 
 ```bash
-# 0. 检查本机依赖（Python / uvx / git / Node / Chrome）与技能打包资源完整性
-python scripts/codemap.py doctor [--json]
+# 0. 查看版本并检查本机依赖（Python / uvx / git / Node / Chrome）、资源与可选目标仓库状态
+python scripts/codemap.py --version
+python scripts/codemap.py doctor [repo] [--json]
 
 # 1. 静态建图与调用树提取（自动探测同级前后端仓库）
 python scripts/codemap.py analyze /path/to/your-repo
@@ -86,28 +90,33 @@ python scripts/codemap.py analyze /path/to/your-repo --single
 python scripts/codemap.py analyze /path/to/workspace --frontend /path/to/web --backend /path/to/api
 python scripts/codemap.py analyze /path/to/your-repo --skip-graphify
 
-# 1.5 （可选）生成带真实 file:line 锚点的草稿 narrative/*.json（不覆盖已有文件）
+# 1.5 （可选）生成带真实 file:line 锚点与起始 Mermaid 的草稿 narrative/*.json（不覆盖已有文件）
 python scripts/codemap.py scaffold /path/to/your-repo [--feature <key>] [--force] [--json]
 
 # 2. 编译 MODULES.md、flows/*.md 与 codemap.html
 python scripts/codemap.py render /path/to/your-repo
 
-# 3. 追踪指定模块或接口的多跳调用树（可加 --json 供自动化脚本消费）
-python scripts/codemap.py trace "<feature_key 或 URL 片段>" --repo /path/to/your-repo [--json]
+# 3. 快速浏览模块列表、全局搜索符号/接口/表名、查看架构统计与覆盖度
+python scripts/codemap.py list /path/to/your-repo [--json]
+python scripts/codemap.py search "<关键词>" --repo /path/to/your-repo [--limit 20] [--json]
+python scripts/codemap.py stats /path/to/your-repo [--json]
 
-# 4. 反向影响面分析（可加 --json）
+# 4. 追踪指定模块或接口的多跳调用树（支持 --limit / --max-lines / --tables-only / --json）
+python scripts/codemap.py trace "<feature_key 或 URL 片段>" --repo /path/to/your-repo [--tables-only] [--json]
+
+# 5. 反向影响面分析（直达受影响接口、页面、上游调用方与数据库表；可加 --json）
 python scripts/codemap.py impact "<符号名 或 文件::符号>" --repo /path/to/your-repo --depth 4 [--json]
 
-# 5. 查看精讲覆盖度、草稿文件与变更过期状态（可加 --json）
+# 6. 查看覆盖度/过期状态、校验精讲、执行组合门禁 check 或清理可再生缓存（保留 narrative/）
 python scripts/codemap.py status /path/to/your-repo [--json]
-
-# 6. 校验 narrative/*.json 结构与源码文件/行号真实性（可加 --strict / --json）
-python scripts/codemap.py validate /path/to/your-repo
+python scripts/codemap.py validate /path/to/your-repo [--strict] [--json]
+python scripts/codemap.py check /path/to/your-repo [--strict] [--json]
+python scripts/codemap.py clean /path/to/your-repo [--graphs] [--xfg] [--dry-run] [--json]
 
 # 7. 三栏代码地图（附加产物，不替换 codemap.html）
 #    默认 S5。需要 Node。HTML 与 vendor/mermaid.min.js 放在一起才能离线打开。
 python scripts/codemap.py render /path/to/your-repo --map
-python scripts/codemap.py map /path/to/your-repo --scenario s1 --feature leave
+python scripts/codemap.py map /path/to/your-repo --scenario s1 --feature leave [--json]
 python scripts/codemap.py map /path/to/your-repo --scenario s2 --baseline v1.2.0
 python scripts/codemap.py map /path/to/your-repo --scenario s4 --baseline origin/main
 ```
@@ -117,15 +126,15 @@ python scripts/codemap.py map /path/to/your-repo --scenario s4 --baseline origin
 ## 兼容范围与已知边界
 
 - **支持技术栈（静态规则增强）**：
-  - Python：FastAPI / Flask 路由前缀、`Depends(...)` 注入、SQL/ORM 表读写提取
-  - Java / Kotlin：Spring Boot 多模块、`@RequestMapping(method = RequestMethod.*)` 与 Kotlin `fun`/`suspend fun`、`Service -> ServiceImpl`（含 Kotlin `: Interface`）穿透、MyBatis/JPA 表读写
-  - TypeScript / JavaScript / Vue / React / NestJS：嵌套对象路由（支持静态 ES import 与懒加载）、React Router JSX `<Route>`、axios & 原生 `fetch()` 路径插值还原、NestJS `@Controller` + `@Get/@Post/...`、反引号 SQL 模板与 TypeORM `@Entity`
-  - Go：Gin/Echo/Fiber 路由提取、GORM `TableName()` 表映射
+  - Python：FastAPI / Flask / Django `urlpatterns`，含 `include_router` / Django `include` 挂载前缀、`methods=[...]`、`Annotated[T, Depends(...)]`、`add_api_route` / `add_url_rule`、SQLAlchemy `__tablename__` / `Table(...)` / Django `Meta.db_table`、`Enum` / `Literal` / `AnnAssign` 状态常量
+  - Java / Kotlin：Spring Boot 多模块（含 `src/main/kotlin`）、多路径/多方法数组、JAX-RS `@Path` / `@GET..@PATCH`、多类文件、Kotlin `fun` / `suspend fun` 与同目录包调用保留、`Service -> ServiceImpl` 穿透、MyBatis / JPA 表读写
+  - TypeScript / JavaScript / Vue / React / Svelte / Next.js / NestJS / Express / Fastify / Hono：嵌套对象路由、React Router JSX `<Route>` / `createBrowserRouter` / `useRoutes`、Next.js App & Pages API 路由、Express/Fastify/Hono（含 `app.use` 挂载与链式 `.route()`）、NestJS `@Controller`、axios（含 `axios.create({ baseURL })`）/`fetch`/`useFetch`/`$fetch`/`ky`、Prisma / Drizzle / Mongoose / TypeORM / SQL 表读写、`index.tsx` 重导出桶
+  - Go：Gin / Echo / Fiber / Chi / `net/http`（含 `r.Group()` 与同包目录调用保留）、GORM `TableName()` 表映射
 - **静态分析边界**：动态反射、运行时事件总线、高度封装的动态 SQL 或跨服务 RPC 调用无法仅凭静态 AST 完全识别，需在精讲阶段人工/Agent 读源码核实。
 - **跨平台边界**：
-  - `analyze` / `render` / `trace` / `impact` / `status` / `validate` / `scaffold` / `doctor` 支持 Windows / macOS / Linux。
-  - `codemap.html` 为单文件离线网页，不依赖外部 CDN，支持本地浏览器打开、过期模块高亮与顶栏一键打印/导出 PDF。
-  - `register-ide` 子命令注册系统协议仅适用于 Windows（依赖 `winreg` 写 `HKCU` 注册表）；`open_jetbrains.py` 本身已支持 Windows / macOS / Linux 三端 JetBrains IDE 自动定位。
+  - 全部 CLI 命令支持 Windows / macOS / Linux（AST 子进程超时可通过 `CODEMAP_AST_TIMEOUT` 配置，默认 300 秒）。
+  - `codemap.html` 为单文件离线网页，零外部 CDN 依赖；支持快捷键（`/`、`?`、`[`/`]`、`Alt+←/→`、`1`–`5`、`Esc`）、帮助弹窗、草稿/过期快速筛选、总览页可点击模块依赖图、一键展开/折叠接口、复制模块直达链接、离线导出 Markdown 与打印/导出 PDF。
+  - `register-ide` 子命令注册系统协议（`pycharm://`、`webstorm://`、`idea://`、`goland://`）适用于 Windows（`winreg`）；Linux 可用 `python scripts/open_jetbrains.py --print-desktop <scheme>` 生成 XDG `.desktop` 注册文件；IDE 可执行文件发现支持 Windows / macOS / Linux。
 
 ---
 
@@ -134,10 +143,10 @@ python scripts/codemap.py map /path/to/your-repo --scenario s4 --baseline origin
 本仓库自带一套**完全虚构的玩具全栈示例**（[`examples/toy-fullstack/`](examples/toy-fullstack/README.md)，迷你请假审批系统），以及统一测试入口 [`tests/run_all.py`](tests/run_all.py)：
 
 ```bash
-# 运行全部检查（清单与语法检查 + 全部单元测试 + smoke_test + xfg_map_test）
+# 运行全部检查（清单/模板 JS 语法检查 + 全部单元测试 + smoke_test + xfg_map_test）
 python tests/run_all.py
 
-# 无 uvx 环境仅跑快速单元测试与安全边界测试
+# 无 uvx 环境仅跑快速单元测试与完整性检查
 python tests/run_all.py --fast
 ```
 
@@ -145,7 +154,7 @@ python tests/run_all.py --fast
 
 - [`tests/smoke_test.py`](tests/smoke_test.py)：真实 `uvx graphifyy` 扫描、`.git/info/exclude` 零污染、`render`、`trace`、`impact`、`status` 与 `--skip-graphify`。
 - [`tests/xfg_map_test.py`](tests/xfg_map_test.py)：三栏图 S1–S5 与手写 JSON 校验（需 Node + `uvx`）。
-- [`tests/security_boundaries_test.py`](tests/security_boundaries_test.py)、[`tests/improvements_test.py`](tests/improvements_test.py) 与 [`tests/round2_enhancements_test.py`](tests/round2_enhancements_test.py)：无需 `uvx` 的安全边界与全栈能力单元测试。
+- [`tests/security_boundaries_test.py`](tests/security_boundaries_test.py)、[`tests/improvements_test.py`](tests/improvements_test.py)、[`tests/round2_enhancements_test.py`](tests/round2_enhancements_test.py) 与 [`tests/round3_100_test.py`](tests/round3_100_test.py)：无需 `uvx` 的安全边界与全栈能力回归测试。
 
 ---
 
