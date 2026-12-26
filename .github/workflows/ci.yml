@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-integrity:
+    name: Unit Tests (${{ matrix.os }}, Py ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check CLI version, config init, IDE schemes, and environment doctor
+        run: |
+          python scripts/codemap.py --version
+          python scripts/codemap.py doctor --json
+          python scripts/codemap.py init --show --json
+          python scripts/open_jetbrains.py --list-schemes --json
+      - name: Run fast unit & integrity test suite
+        run: python tests/run_all.py --fast --verbose
+
+  e2e-fullstack:
+    name: End-to-End AST & Three-Pane Map
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Run full test suite (unit + smoke + xfg map)
+        run: python tests/run_all.py --verbose
+
+  static-checks:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+      - name: Ruff lint check
+        run: uvx ruff check --select F,E,B,W --ignore E501 scripts/ tests/
+      - name: Mypy type check
+        run: uvx mypy --ignore-missing-imports scripts/

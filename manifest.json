@@ -1,5 +1,6 @@
 {
   "name": "codemap",
+  "version": "1.3.0",
   "aliases": [
     "module-map"
   ],
@@ -11,14 +12,21 @@
     "SKILL.md",
     "reference.md",
     "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
     "NOTICE",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "manifest.json",
     "scripts/codemap.py",
+    "scripts/config.py",
     "scripts/callgraph.py",
     "scripts/extractors.py",
     "scripts/render.py",
+    "scripts/export.py",
+    "scripts/validator.py",
+    "scripts/scaffold.py",
+    "scripts/doctor.py",
     "scripts/xfg_map.py",
     "scripts/open_jetbrains.py",
     "templates/viewer_template.html",
@@ -49,18 +57,24 @@
     ]
   },
   "supported_stacks": [
-    "Python (FastAPI / Flask)",
-    "Java / Kotlin (Spring Boot + Maven multi-module + MyBatis / JPA)",
-    "TypeScript / JavaScript / Vue / React (nested router + axios/fetch route matching)"
+    "Python (FastAPI / Flask / Django / Litestar / DRF / Tornado + SQLAlchemy / Django ORM / SQLModel / Tortoise / Peewee + Celery / APScheduler / Strawberry GraphQL + Alembic)",
+    "Java / Kotlin (Spring Boot multi-module & @Scheduled/@KafkaListener/@RabbitListener/@QueryMapping + JAX-RS + MyBatis / JPA)",
+    "TypeScript / JavaScript / Vue / React / Svelte / Next.js / Nuxt / SvelteKit / NestJS / Express / Fastify / Hono (file-based & JSX/object routers + axios/fetch/$fetch/ky/tRPC + NestJS @Cron/@Query/BullMQ + Prisma schema / Drizzle / Mongoose / TypeORM / SQL DDL)",
+    "Go (Gin / Echo / Fiber / Chi / net/http + r.Group + GORM + robfig/cron / asynq)",
+    "Rust (Axum / Actix-web / Rocket + Diesel / SeaORM)",
+    "Ruby (Rails routes.rb & ActiveRecord)",
+    "PHP (Laravel / Symfony attributes & Eloquent)",
+    "C# / .NET (ASP.NET Core / Minimal API & Entity Framework Core)",
+    "GraphQL SDL (.graphql / .gql) & SQL DDL (.sql / Alembic migrations)"
   ],
   "platform_support": {
-    "cli_analyze_render_trace_impact_status": [
+    "cli_commands": [
       "Windows",
       "macOS",
       "Linux"
     ],
-    "viewer_html": "Any modern browser (zero external CDN requests; offline single-file HTML)",
-    "register_ide": "Windows only (HKCU registry via winreg for pycharm://, webstorm://, idea://)"
+    "viewer_html": "Any modern browser (zero external CDN requests; offline single-file HTML with Ctrl+K Command Palette, Health Score gauge, interactive Layer & Feature dependency SVGs, SVG zoom/download, favorites pinning, unmatched route audit, compact density toggle, Markdown export, and print/PDF layout)",
+    "register_ide": "Windows HKCU registry registration for pycharm://, webstorm://, idea://, goland://, rider://, rustrover://, phpstorm://, rubymine:// (winreg); Linux XDG .desktop generator & scheme inspection via open_jetbrains.py --print-desktop / --list-schemes / --check and codemap register-ide --list"
   },
   "license": "Apache-2.0"
 }

@@ -16,7 +16,9 @@ shortstat, directory counts) in Python so the CLI works without bash.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 from collections import defaultdict
 from pathlib import Path
@@ -137,24 +139,76 @@ def node_id(token: str, used: set[str]) -> str:
     return cand
 
 
+_SOURCE_EXT_RE = re.compile(
+    r"\.(py|java|kt|vue|svelte|ts|tsx|js|jsx|mjs|go|rs|rb|php|cs|graphql|gql)$",
+    re.IGNORECASE,
+)
+
+
 def map_role(path: str) -> str:
     low = path.replace("\\", "/").lower()
+    padded = "/" + low.lstrip("/")
     name = low.rsplit("/", 1)[-1]
-    if name.endswith((".vue", ".tsx", ".jsx")) or "/views/" in low or "/pages/" in low:
-        return "frontend"
-    if "/router/" in low:
-        return "router"
-    if name.endswith((".ts", ".js", ".mjs")) and "/api/" in low:
-        return "fe_api"
-    if any(k in low for k in ("/repositories/", "/repository/", "/dao/", "/mapper/")):
-        return "db"
-    if "/services/" in low or "/service/" in low:
-        return "service"
-    if "/domain/" in low or "/entities/" in low or "/entity/" in low:
-        return "domain"
-    if any(k in low for k in ("/routes/", "/controllers/", "/controller/", "/endpoints/", "/handlers/")):
+    if name.endswith((".graphql", ".gql")):
         return "api"
-    if name.endswith((".py", ".java", ".kt")) and "/api/" in low:
+    if "/app/api/" in padded or "/pages/api/" in padded:
+        return "api"
+    if re.search(r"\.controller\.[a-z]+$", name):
+        return "api"
+    if re.search(r"\.service\.[a-z]+$", name):
+        return "service"
+    if re.search(r"\.(?:repository|repo|dao)\.[a-z]+$", name):
+        return "db"
+    if re.search(r"\.(?:entity|model|schema)\.[a-z]+$", name):
+        return "domain"
+    if name.endswith((".vue", ".svelte", ".tsx", ".jsx")) or "/views/" in padded or "/pages/" in padded:
+        return "frontend"
+    if "/router/" in padded or "/routers/" in padded and name.endswith((".ts", ".js", ".tsx", ".jsx")):
+        return "router"
+    if name.endswith((".ts", ".js", ".mjs")) and "/api/" in padded:
+        return "fe_api"
+    if (
+        name.endswith(("dbcontext.cs", "schema.prisma"))
+        or any(
+            k in padded
+            for k in (
+                "/repositories/",
+                "/repository/",
+                "/dao/",
+                "/mapper/",
+                "/internal/repo/",
+                "/internal/store/",
+                "/dbcontext/",
+            )
+        )
+        or (name.endswith(".cs") and "/data/" in padded)
+    ):
+        return "db"
+    if any(k in padded for k in ("/services/", "/service/", "/jobs/", "/workers/", "/tasks/", "/consumers/")):
+        return "service"
+    if any(
+        k in padded
+        for k in ("/domain/", "/entities/", "/entity/", "/models/", "/model/", "/app/models/")
+    ) or name == "schema.rs":
+        return "domain"
+    if any(
+        k in padded
+        for k in (
+            "/routes/",
+            "/controllers/",
+            "/controller/",
+            "/app/controllers/",
+            "/app/http/controllers/",
+            "/endpoints/",
+            "/handlers/",
+            "/internal/handler/",
+            "/cmd/",
+            "/graphql/",
+            "/resolvers/",
+        )
+    ):
+        return "api"
+    if name.endswith((".py", ".java", ".kt", ".go", ".rs", ".rb", ".php", ".cs")) and "/api/" in padded:
         return "api"
     return "core"
 
@@ -264,6 +318,12 @@ def iter_trees(feat: dict[str, Any]) -> list[dict[str, Any]]:
     for ep in feat.get("be_apis") or []:
         if ep.get("tree"):
             trees.append(ep["tree"])
+    for jb in feat.get("be_jobs") or []:
+        if jb.get("tree"):
+            trees.append(jb["tree"])
+    for gq in feat.get("be_graphql") or []:
+        if gq.get("tree"):
+            trees.append(gq["tree"])
     for pg in feat.get("fe_pages") or []:
         for t in pg.get("trees") or []:
             if t:
@@ -323,6 +383,18 @@ def walk_visible(tree: dict[str, Any] | None) -> list[dict[str, Any]]:
     return out
 
 
+def _iter_flow_steps(nodes: list[Any] | None) -> list[dict[str, Any]]:
+    """Flatten top-level flow nodes and any nested loop.steps without mutating input."""
+    out: list[dict[str, Any]] = []
+    for item in nodes or []:
+        if not isinstance(item, dict):
+            continue
+        out.append(item)
+        if item.get("kind") == "loop":
+            out.extend(_iter_flow_steps(item.get("steps")))
+    return out
+
+
 def code_refs(narrative: dict[str, Any]) -> list[dict[str, Any]]:
     refs: list[dict[str, Any]] = []
 
@@ -333,9 +405,8 @@ def code_refs(narrative: dict[str, Any]) -> list[dict[str, Any]]:
             for x in item:
                 take(x)
 
-    for step in narrative.get("flow") or []:
-        if isinstance(step, dict):
-            take(step.get("code"))
+    for step in _iter_flow_steps(narrative.get("flow")):
+        take(step.get("code"))
     for bucket in ("rules", "pitfalls", "key_steps"):
         for item in narrative.get(bucket) or []:
             if isinstance(item, dict):
@@ -353,9 +424,7 @@ def file_matches(ref_file: str, path: str) -> bool:
 
 def blurb_for(symbol: str, file: str, narrative: dict[str, Any]) -> str:
     want = norm_symbol(symbol)
-    for step in narrative.get("flow") or []:
-        if not isinstance(step, dict):
-            continue
+    for step in _iter_flow_steps(narrative.get("flow")):
         codes = step.get("code") or []
         if isinstance(codes, dict):
             codes = [codes]
@@ -384,7 +453,7 @@ def class_name_for(path: str, symbols: list[str]) -> str:
     return base
 
 
-def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> dict[str, list[str]]:
+def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> dict[str, Any]:
     """One/two hop callers of feature files, plus contained method labels.
 
     Unified features often list only the API module. The page that calls it is
@@ -397,11 +466,6 @@ def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> di
         nxt: set[str] = set()
         for graph in graphs:
             nodes = {n.get("id"): n for n in graph.get("nodes") or [] if n.get("id")}
-            by_file: dict[str, set[str]] = defaultdict(set)
-            for n in nodes.values():
-                sf = (n.get("source_file") or "").replace("\\", "/")
-                if sf:
-                    by_file[sf].add(n["id"])
             id_file = {i: (n.get("source_file") or "").replace("\\", "/") for i, n in nodes.items()}
             for e in graph.get("links") or []:
                 rel = e.get("relation") or ""
@@ -410,7 +474,8 @@ def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> di
                 if rel == "contains" and sf and sf in known:
                     parent_file = sf
                     child = nodes.get(tgt) or {}
-                    if child.get("source_file") and child.get("source_file").replace("\\", "/") != parent_file:
+                    child_sf = child.get("source_file")
+                    if isinstance(child_sf, str) and child_sf.replace("\\", "/") != parent_file:
                         continue
                     label = child.get("label") or ""
                     if label and not is_noise_symbol(label):
@@ -420,12 +485,12 @@ def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> di
                     name = Path(sf).name
                     if name in {"package.json", "pyproject.toml", "main.py"} or name.startswith("__init__"):
                         continue
-                    if not re.search(r"\.(py|java|kt|vue|ts|tsx|js|jsx)$", sf):
+                    if not _SOURCE_EXT_RE.search(sf):
                         continue
                     if rel == "calls":
                         nxt.add(sf)
                     elif rel in {"dynamic_import", "imports_from", "imports"} and (
-                        "/router/" in sf or name.endswith((".vue", ".tsx", ".jsx"))
+                        "/router/" in sf or name.endswith((".vue", ".svelte", ".tsx", ".jsx"))
                     ):
                         nxt.add(sf)
         known |= nxt
@@ -460,6 +525,10 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
     edges: set[tuple[str, str]] = set()
     tables: dict[str, list[str]] = {}
     externals: list[str] = []
+    file_apis: dict[str, list[str]] = defaultdict(list)
+    file_pages: dict[str, list[str]] = defaultdict(list)
+    file_jobs: dict[str, list[str]] = defaultdict(list)
+    file_graphql: dict[str, list[str]] = defaultdict(list)
     primary_tree: list[dict[str, Any]] = []
     primary_raw: dict[str, Any] | None = None
     primary_link: dict[str, Any] | None = None
@@ -475,8 +544,34 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
         for ex in list(feat.get("external_services") or []) + [d for d in (nar.get("external_deps") or []) if isinstance(d, str)]:
             _add_external(externals, ex)
 
+        for ep in list(feat.get("be_apis") or []) + [c for c in (feat.get("call_chains") or []) if c.get("kind") == "api"]:
+            ef = (ep.get("file") or "").replace("\\", "/")
+            ep_path = ep.get("full_path") or ep.get("path") or ""
+            ep_label = f"{ep.get('method') or 'API'} {ep_path}".strip()
+            if ef and ep_path and ep_label not in file_apis[ef]:
+                file_apis[ef].append(ep_label)
+        for pg in list(feat.get("fe_pages") or []) + [c for c in (feat.get("call_chains") or []) if c.get("kind") == "page"]:
+            pf = (pg.get("file") or "").replace("\\", "/")
+            pp = pg.get("path") or ""
+            pt = pg.get("title") or ""
+            pg_label = f"{pp} ({pt})".strip() if pt else pp
+            if pf and pp and pg_label not in file_pages[pf]:
+                file_pages[pf].append(pg_label)
+        for jb in list(feat.get("be_jobs") or []) + [c for c in (feat.get("call_chains") or []) if c.get("kind") == "job"]:
+            jf = (jb.get("file") or "").replace("\\", "/")
+            jp = jb.get("full_path") or jb.get("path") or jb.get("handler") or ""
+            j_label = f"{jb.get('method') or 'JOB'} {jp}".strip()
+            if jf and jp and j_label not in file_jobs[jf]:
+                file_jobs[jf].append(j_label)
+        for gq in list(feat.get("be_graphql") or []) + [c for c in (feat.get("call_chains") or []) if c.get("kind") == "graphql"]:
+            gf = (gq.get("file") or "").replace("\\", "/")
+            gp = gq.get("full_path") or gq.get("path") or gq.get("handler") or ""
+            g_label = f"{gq.get('method') or 'GQL'} {gp}".strip()
+            if gf and gp and g_label not in file_graphql[gf]:
+                file_graphql[gf].append(g_label)
+
         seeds = set(feature_files(feat))
-        enriched = enrich_files_from_graphs(seeds, graphs) if graphs else {"files": sorted(seeds), "methods": {}}
+        enriched: dict[str, Any] = enrich_files_from_graphs(seeds, graphs) if graphs else {"files": sorted(seeds), "methods": {}}
         symbol_pool: dict[str, list[str]] = defaultdict(list)
         for side in ("backend", "frontend"):
             side_feat = side_feature(codemap, feat, side)
@@ -617,10 +712,36 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
             }
         )
 
-    # Cap source classes but always keep table/external.
+    # Cap source classes (prioritizing primary chain, connected files, and key layers) while keeping table/external.
     source = [c for c in classes if c["role"] not in {"table", "external"}]
     sinks = [c for c in classes if c["role"] in {"table", "external"}]
     if len(source) > 12:
+        primary_files = {(n.get("file") or "").replace("\\", "/") for n in primary_tree if n.get("file")}
+        if primary_link:
+            for lk_field in ("fe_file", "be_file"):
+                lf = (primary_link.get(lk_field) or "").replace("\\", "/")
+                if lf:
+                    primary_files.add(lf)
+        edge_files = {a for a, _ in edges} | {b for _, b in edges}
+        role_rank = {
+            "frontend": 0,
+            "fe_api": 1,
+            "api": 2,
+            "service": 3,
+            "domain": 4,
+            "db": 5,
+            "router": 6,
+            "core": 7,
+        }
+        source.sort(
+            key=lambda c: (
+                0 if c["file"] in primary_files else 1,
+                0 if c["file"] in edge_files else 1,
+                role_rank.get(c["role"], 8),
+                0 if c.get("methods") else 1,
+                c["file"],
+            )
+        )
         source = source[:12]
     classes = source + sinks
     edges |= graph_file_edges(graphs, {c["file"] for c in classes})
@@ -631,6 +752,10 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
         "edges": sorted(edges),
         "tables": tables,
         "externals": externals,
+        "file_apis": dict(file_apis),
+        "file_pages": dict(file_pages),
+        "file_jobs": dict(file_jobs),
+        "file_graphql": dict(file_graphql),
         "primary_tree": primary_tree,
         "primary_raw": primary_raw,
         "primary_link": primary_link,
@@ -719,7 +844,7 @@ def build_overview(classes: list[dict[str, Any]], edges: list[tuple[str, str]], 
     ids = {c["token"]: node_id(c["token"], used) for c in classes}
     lines = ["flowchart LR", CLASSDEFS, ""]
     for role in ROLE_ORDER:
-        group = [c for c in classes if c["role"] == role]
+        group = sorted((c for c in classes if c["role"] == role), key=lambda c: (c["file"], c["token"]))
         if not group:
             continue
         sid = node_id("sg_" + role, used)
@@ -735,7 +860,7 @@ def build_overview(classes: list[dict[str, Any]], edges: list[tuple[str, str]], 
         lines.append("    end")
     seen_e: set[tuple[str, str]] = set()
     by_file = class_by_file(classes)
-    for a, b in edges:
+    for a, b in sorted(edges):
         ca, cb = by_file.get(a), by_file.get(b)
         if not ca or not cb or ca["token"] not in ids or cb["token"] not in ids:
             continue
@@ -744,25 +869,35 @@ def build_overview(classes: list[dict[str, Any]], edges: list[tuple[str, str]], 
             continue
         seen_e.add(pair)
         lines.append(f"    {pair[0]} --> {pair[1]}")
-    # Sink edges: service/api -> table/external when no explicit file edge exists.
-    sinks = [c for c in classes if c["role"] in {"table", "external"}]
+    # Sink edges: anchor tables to db/repository first, externals to service/api first.
+    sinks = sorted((c for c in classes if c["role"] in {"table", "external"}), key=lambda c: (c["role"], c["token"]))
     callers = [c for c in classes if c["role"] in {"service", "db", "api"}]
     if callers and sinks:
-        anchor = next((c for c in callers if c["role"] == "service"), callers[0])
+        table_anchor = (
+            next((c for c in callers if c["role"] == "db"), None)
+            or next((c for c in callers if c["role"] == "service"), None)
+            or callers[0]
+        )
+        ext_anchor = (
+            next((c for c in callers if c["role"] == "service"), None)
+            or next((c for c in callers if c["role"] == "api"), None)
+            or callers[0]
+        )
         for sk in sinks:
+            anchor = table_anchor if sk["role"] == "table" else ext_anchor
             pair = (ids[anchor["token"]], ids[sk["token"]])
             if pair not in seen_e:
                 seen_e.add(pair)
                 lines.append(f"    {pair[0]} --> {pair[1]}")
     if not seen_e and len(classes) >= 2:
         ordered = [c for c in classes if c["token"] in ids]
-        for a, b in zip(ordered, ordered[1:]):
-            lines.append(f"    {ids[a['token']]} --> {ids[b['token']]}")
+        for prev_cls, next_cls in zip(ordered, ordered[1:], strict=False):
+            lines.append(f"    {ids[prev_cls['token']]} --> {ids[next_cls['token']]}")
     buckets: dict[str, list[str]] = defaultdict(list)
     for c in classes:
         buckets[styles[c["token"]]].append(ids[c["token"]])
     lines.append("")
-    for mclass, nids in buckets.items():
+    for mclass, nids in sorted(buckets.items()):
         if nids:
             lines.append(f"    class {','.join(nids)} {mclass}")
     return "\n".join(lines)
@@ -840,10 +975,57 @@ def build_sequence(model: dict[str, Any], styles: dict[str, str]) -> str:
 
     walk(model.get("primary_raw"), None)
     ext = next((c for c in classes if c["role"] == "external"), None)
-    notify = next((m for c in classes if c["role"] == "service" for m in c["methods"] if "notify" in m["name"]), None)
-    if ext and notify and any(p["id"] == "Svc" for p in participants):
-        add_part("ExtN", ext["name"])
-        messages.append(("Svc", "ExtN", notify["token"]))
+    if ext:
+        ext_keywords = (
+            "notify",
+            "send",
+            "publish",
+            "emit",
+            "webhook",
+            "http",
+            "request",
+            "fetch",
+            "llm",
+            "chat",
+            "upload",
+            "sync",
+            "invoke",
+            "dispatch",
+            "push",
+            "mail",
+            "sms",
+            "call",
+        )
+        ext_caller_pid = ""
+        ext_method: dict[str, Any] | None = None
+        for kw in ext_keywords:
+            for role_name in ("service", "domain", "api"):
+                pid = role_pid[role_name]
+                if not any(p["id"] == pid for p in participants):
+                    continue
+                hit = next(
+                    (
+                        m
+                        for c in classes
+                        if c["role"] == role_name
+                        for m in c["methods"]
+                        if kw in m["name"].lower()
+                    ),
+                    None,
+                )
+                if hit:
+                    ext_caller_pid = pid
+                    ext_method = hit
+                    break
+            if ext_method:
+                break
+        if ext_method and ext_caller_pid:
+            add_part("ExtN", ext["name"])
+            messages.append((ext_caller_pid, "ExtN", ext_method["token"]))
+    tbl_sink = next((c for c in classes if c["role"] == "table"), None)
+    if tbl_sink and any(p["id"] == "Repo" for p in participants) and len(participants) < 7:
+        add_part("DB", tbl_sink["name"])
+        messages.append(("Repo", "DB", tbl_sink["token"]))
     if len(participants) < 2 and classes:
         c0 = next(c for c in classes if c["role"] not in {"table", "external"})
         add_part("User", "调用方")
@@ -896,56 +1078,86 @@ def build_flow(model: dict[str, Any], styles: dict[str, str], scenario: str) -> 
         return found[:4]
 
     if flow_steps:
-        for i, step in enumerate(flow_steps, start=1):
-            extra = "<br/>".join(mermaid_text(t) for t in tokens_for_step(step))
-            if step.get("kind") == "decision":
-                q = mermaid_text(step.get("question") or step.get("title") or "判断")
-                did = node_id(f"D{i}", used)
-                nodes.append((did, q, "warnc"))
-                yes = mermaid_text(step.get("yes") or "是")
-                no = mermaid_text(step.get("no") or "否")
-                yid = node_id(f"Y{i}", used)
-                nid_ = node_id(f"N{i}", used)
-                ylab = yes + (("<br/>" + extra) if extra else "")
-                nodes.append((yid, ylab, "newc"))
-                nodes.append((nid_, no, "errc"))
-                # edges recorded after we know ids; store on the step via parallel lists
-                step["_ids"] = (did, yid, nid_)
-            else:
-                title = mermaid_text(step.get("title") or f"步骤{i}")
-                sid = node_id(f"S{i}", used)
-                label = mark_new(title, "newc") + (("<br/>" + extra) if extra else "")
-                nodes.append((sid, label, "newc"))
-                step["_ids"] = (sid,)
+        flow_edges: list[str] = []
+        step_seq = [0]
+
+        def emit_sequence(items: list[dict[str, Any]], incoming: str) -> tuple[str, str]:
+            """Emit nodes and edges for a sequence of steps; return (first_id, last_id)."""
+            first_id = ""
+            prev_id = incoming
+            for step in items:
+                if not isinstance(step, dict):
+                    continue
+                kind = step.get("kind") or "step"
+                if kind == "loop":
+                    inner = [s for s in (step.get("steps") or []) if isinstance(s, dict)]
+                    if inner:
+                        loop_first, loop_last = emit_sequence(inner, prev_id)
+                        if loop_first and not first_id:
+                            first_id = loop_first
+                        if loop_first and loop_last:
+                            loop_lbl = mermaid_text(step.get("title") or "重复")[:16]
+                            flow_edges.append(f"    {loop_last} -.->|{loop_lbl}| {loop_first}")
+                            prev_id = loop_last
+                        continue
+                step_seq[0] += 1
+                idx = step_seq[0]
+                extra = "<br/>".join(mermaid_text(t) for t in tokens_for_step(step))
+                if kind == "decision":
+                    q = mermaid_text(step.get("question") or step.get("title") or "判断")
+                    did = node_id(f"D{idx}", used)
+                    nodes.append((did, q, "warnc"))
+                    yes = mermaid_text(step.get("yes") or "是")
+                    no = mermaid_text(step.get("no") or "否")
+                    yes_edge = mermaid_text(step.get("yes_label") or "是") or "是"
+                    no_edge = mermaid_text(step.get("no_label") or "否") or "否"
+                    yid = node_id(f"Y{idx}", used)
+                    nid_ = node_id(f"N{idx}", used)
+                    ylab = yes + (("<br/>" + extra) if extra else "")
+                    nodes.append((yid, ylab, "newc"))
+                    nodes.append((nid_, no, "errc"))
+                    if not first_id:
+                        first_id = did
+                    if prev_id:
+                        flow_edges.append(f"    {prev_id} --> {did}")
+                    flow_edges.append(f"    {did} -->|{yes_edge}| {yid}")
+                    flow_edges.append(f"    {did} -->|{no_edge}| {nid_}")
+                    prev_id = yid
+                else:
+                    title = mermaid_text(step.get("title") or f"步骤{idx}")
+                    sid = node_id(f"S{idx}", used)
+                    label = mark_new(title, "newc") + (("<br/>" + extra) if extra else "")
+                    nodes.append((sid, label, "newc"))
+                    if not first_id:
+                        first_id = sid
+                    if prev_id:
+                        flow_edges.append(f"    {prev_id} --> {sid}")
+                    prev_id = sid
+            return first_id, prev_id
+
+        _, prev = emit_sequence(flow_steps, "")
         for nid, label, _m in nodes:
             if nid.startswith("D") or re.match(r"D\d", nid):
                 lines.append(f"    {nid}{{{json_quote(label)}}}")
             else:
                 lines.append(f"    {nid}[{json_quote(label)}]")
-        prev = ""
-        for step in flow_steps:
-            ids = step.get("_ids") or ()
-            if not ids:
-                continue
-            if step.get("kind") == "decision":
-                did, yid, nid_ = ids
-                if prev:
-                    lines.append(f"    {prev} --> {did}")
-                lines.append(f"    {did} -->|是| {yid}")
-                lines.append(f"    {did} -->|否| {nid_}")
-                prev = yid
+        lines.extend(flow_edges)
+        pitfall_labels: list[str] = []
+        for raw_p in narrative.get("pitfalls") or []:
+            if isinstance(raw_p, dict):
+                lbl = mermaid_text(raw_p.get("title") or raw_p.get("desc") or "")
+            elif isinstance(raw_p, str):
+                lbl = mermaid_text(raw_p)
             else:
-                if prev:
-                    lines.append(f"    {prev} --> {ids[0]}")
-                prev = ids[0]
-        pitfalls = [p for p in (narrative.get("pitfalls") or []) if isinstance(p, dict)]
-        if pitfalls and prev:
-            pit = pitfalls[0]
-            pid = node_id("Pit", used)
-            plabel = mermaid_text(pit.get("title") or "失败分支")
-            lines.append(f"    {pid}[{json_quote(plabel)}]")
-            lines.append(f"    {prev} -->|失败| {pid}")
-            nodes.append((pid, plabel, "errc"))
+                lbl = ""
+            if lbl and lbl not in pitfall_labels:
+                pitfall_labels.append(lbl)
+        if pitfall_labels and prev:
+            for p_idx, plabel in enumerate(pitfall_labels[:2], 1):
+                pid = node_id("Pit" if p_idx == 1 else f"Pit{p_idx}", used)
+                lines.append(f"    {pid}[{json_quote(plabel)}]")
+                lines.append(f"    {prev} -->|失败| {pid}")
+                nodes.append((pid, plabel, "errc"))
     else:
         # Linear chain from the call tree when there is no narrative flow.
         chain_nodes: list[str] = []
@@ -966,7 +1178,7 @@ def build_flow(model: dict[str, Any], styles: dict[str, str], scenario: str) -> 
             lines.append(f"    {nid}[{json_quote(mermaid_text(label))}]")
             chain_nodes.append(nid)
             nodes.append((nid, label, "newc" if mclass == "newc" else mclass))
-        for a, b in zip(chain_nodes, chain_nodes[1:]):
+        for a, b in zip(chain_nodes, chain_nodes[1:], strict=False):
             lines.append(f"    {a} --> {b}")
         if not chain_nodes and classes:
             nid = node_id(classes[0]["token"], used)
@@ -1013,6 +1225,10 @@ def build_docs_and_tree(
 
     rules = [r for r in (narrative.get("rules") or []) if isinstance(r, dict)]
     pitfalls = [p for p in (narrative.get("pitfalls") or []) if isinstance(p, dict)]
+    file_apis: dict[str, list[str]] = model.get("file_apis") or {}
+    file_pages: dict[str, list[str]] = model.get("file_pages") or {}
+    file_jobs: dict[str, list[str]] = model.get("file_jobs") or {}
+    file_graphql: dict[str, list[str]] = model.get("file_graphql") or {}
     callers: dict[str, set[str]] = defaultdict(set)
     callees: dict[str, set[str]] = defaultdict(set)
     by_file = class_by_file(classes)
@@ -1049,6 +1265,14 @@ def build_docs_and_tree(
             else:
                 bits.append(li("定位", f"{ROLE_PKG.get(c['role'], '代码')}，{c['file']}"))
             bits.append(li("文件", c["file"]))
+            if c["role"] == "api" and file_apis.get(c["file"]):
+                bits.append(li("接口", "、".join(file_apis[c["file"]][:4])))
+            if c["role"] == "frontend" and file_pages.get(c["file"]):
+                bits.append(li("页面路由", "、".join(file_pages[c["file"]][:4])))
+            if file_jobs.get(c["file"]):
+                bits.append(li("异步任务", "、".join(file_jobs[c["file"]][:4])))
+            if file_graphql.get(c["file"]):
+                bits.append(li("GraphQL", "、".join(file_graphql[c["file"]][:4])))
             if c["methods"]:
                 shown = "、".join(m["name"] for m in c["methods"][:6])
                 extra = f"（另有 {c['omitted']} 个符号未展开）" if c["omitted"] else ""
@@ -1057,10 +1281,15 @@ def build_docs_and_tree(
                 bits.append(li("调出", "、".join(sorted(callees[c["file"]]))))
             if callers.get(c["file"]):
                 bits.append(li("调入", "、".join(sorted(callers[c["file"]]))))
-            matched_rules = [r for r in rules if file_matches((r.get("code") or {}).get("file", "") if isinstance(r.get("code"), dict) else "", c["file"])]
+            def _matches_item_code(item: dict[str, Any], target_file: str) -> bool:
+                code = item.get("code")
+                refs = code if isinstance(code, list) else ([code] if isinstance(code, dict) else [])
+                return any(isinstance(ref, dict) and file_matches(ref.get("file") or "", target_file) for ref in refs)
+
+            matched_rules = [r for r in rules if _matches_item_code(r, c["file"])]
             if matched_rules:
                 bits.append(li("规则", matched_rules[0].get("title") or ""))
-            matched_pits = [p for p in pitfalls if file_matches((p.get("code") or {}).get("file", "") if isinstance(p.get("code"), dict) else "", c["file"])]
+            matched_pits = [p for p in pitfalls if _matches_item_code(p, c["file"])]
             if matched_pits:
                 bits.append(li("容易忽略", matched_pits[0].get("desc") or matched_pits[0].get("title") or ""))
         if scenario == "s3" and c["role"] not in {"table", "external"}:
@@ -1152,7 +1381,7 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
     def stop(tab: str, tree: str | None, sl: str, title: str, text: str) -> dict[str, Any]:
         # title and sl are interpolated into HTML attributes / innerHTML.
         # text is built by the caller and may contain the tags we add on purpose.
-        short = esc(sl)[:6] or "一站"
+        short = esc((sl or "")[:6]) or "一站"
         return {"tab": tab, "tree": tree, "sl": short, "title": esc(title), "text": text}
 
     def find_name(role: str) -> str | None:
@@ -1191,9 +1420,11 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
         ("table", "over", "数据表", "这张表被读写"),
         ("external", "flow", "外部", "调用外部依赖"),
     ]
+    changed_files: set[str] = set()
     if scenario in {"s2", "s4"} and diff:
-        changed = [c for c in classes if diff["files"].get(c["file"])]
-        rest = [c for c in classes if c not in changed and c["role"] not in {"table"}]
+        changed_files = set(diff["files"].keys())
+        changed = [c for c in classes if c["file"] in changed_files]
+        rest = [c for c in classes if c["file"] not in changed_files and c["role"] not in {"table"}]
         ordered = changed + rest
     elif scenario == "s3":
         ordered = [c for c in classes if c["role"] != "table"]
@@ -1201,9 +1432,9 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
         ordered = list(classes)
 
     seen_names: set[str] = set()
-    # Prefer role plan order.
+    # Keep S2/S4 changed files ahead of unchanged neighbors, then follow role plan order.
     role_rank = {role: i for i, (role, *_rest) in enumerate(plan)}
-    ordered.sort(key=lambda c: role_rank.get(c["role"], 50))
+    ordered.sort(key=lambda c: (0 if c["file"] in changed_files else 1, role_rank.get(c["role"], 50)))
     n = 2
     for c in ordered:
         if len(stops) >= 9:
@@ -1224,7 +1455,12 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
 
     if scenario == "s2":
         base = (diff or {}).get("baseline") or ""
-        tail = f"回退基线是 <b>{esc(base)}</b>。本次 diff 里没有单独标出迁移脚本。" if not (diff or {}).get("migrations") else f"回退基线是 <b>{esc(base)}</b>。diff 含这些迁移相关文件：{esc(', '.join(diff.get('migrations') or []))}。"
+        migrations = (diff or {}).get("migrations") or []
+        tail = (
+            f"回退基线是 <b>{esc(base)}</b>。本次 diff 里没有单独标出迁移脚本。"
+            if not migrations
+            else f"回退基线是 <b>{esc(base)}</b>。diff 含这些迁移相关文件：{esc(', '.join(migrations))}。"
+        )
         stops.append(stop("over", None, "回退", "最后一站 · 回退", tail + " 可以按左树把变更文件再点一遍。"))
     elif scenario == "s4":
         stops.append(stop("over", None, "清单", "最后一站 · 评审清单",
@@ -1254,11 +1490,6 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
     # Renumber titles loosely; keep first and last. Cap at 10.
     if len(stops) > 10:
         stops = stops[:9] + stops[-1:]
-    for i, s in enumerate(stops, start=1):
-        if s["tree"] is None and i not in {1, len(stops)}:
-            continue
-        # Keep authored titles; ensure sl length.
-        s["sl"] = s["sl"][:6]
     return stops
 
 
@@ -1324,6 +1555,18 @@ def repo_roots(codemap: dict[str, Any], repo: Path) -> list[Path]:
     return [r for r in out if not any(r != other and other.is_relative_to(r) for other in out)]
 
 
+def _parse_numstat_path(raw: str) -> str:
+    """Resolve git `--numstat` rename notation (`a/{old => new}/b` or `old => new`) to the new path."""
+    s = (raw or "").strip()
+    if " => " not in s:
+        return s
+    brace_m = re.match(r"^(.*)\{[^}]* => ([^}]*)\}(.*)$", s)
+    if brace_m:
+        joined = f"{brace_m.group(1)}{brace_m.group(2)}{brace_m.group(3)}"
+        return re.sub(r"/+", "/", joined).lstrip("/")
+    return s.split(" => ", 1)[1].strip()
+
+
 def collect_diff(roots: list[Path], baseline: str, current: str) -> dict[str, Any]:
     """Match extract-diff.sh (two-dot name-status, numstat, subjects, directories).
 
@@ -1359,10 +1602,10 @@ def collect_diff(roots: list[Path], baseline: str, current: str) -> dict[str, An
             continue
         used_root = str(top)
 
-        def locals_for(raw: str) -> list[str]:
+        def locals_for(raw: str, group: list[tuple[Path, str]] = members) -> list[str]:
             raw = raw.replace("\\", "/")
             found: list[str] = []
-            for _root, prefix in members:
+            for _root, prefix in group:
                 if not prefix:
                     found.append(raw)
                     continue
@@ -1393,7 +1636,7 @@ def collect_diff(roots: list[Path], baseline: str, current: str) -> dict[str, An
                 continue
             ai = int(cols[0]) if cols[0].isdigit() else 0
             di = int(cols[1]) if cols[1].isdigit() else 0
-            for path in locals_for(cols[2]):
+            for path in locals_for(_parse_numstat_path(cols[2])):
                 numstat[path] = {"add": ai, "del": di}
                 add += ai
                 del_ += di
@@ -1446,7 +1689,7 @@ def apply_diff(model: dict[str, Any], diff: dict[str, Any]) -> dict[str, Any]:
     for path, _status in diff["files"].items():
         if path in known or Path(path).name.startswith("."):
             continue
-        if not re.search(r"\.(py|java|kt|vue|ts|tsx|js|jsx)$", path):
+        if not _SOURCE_EXT_RE.search(path):
             continue
         token = slugify(path).replace("-", "_")
         classes.insert(0, {
@@ -1597,30 +1840,64 @@ def resolve_baseline(roots: list[Path], baseline: str | None, scenario: str) -> 
             raise SystemExit(f"git ref {baseline.strip()!r} is not a commit")
         return baseline.strip()
     if scenario != "s4":
-        raise SystemExit("S2 requires --baseline <git-ref>. S4 defaults to origin/main or main when that ref exists.")
+        raise SystemExit("S2 requires --baseline <git-ref>. S4 defaults to origin/main, main, origin/master, or master.")
     for root in roots:
-        for cand in ("origin/main", "main"):
+        for cand in ("origin/main", "main", "origin/master", "master"):
             if git_run(root, "rev-parse", "--verify", "--quiet", "--end-of-options", cand).returncode == 0:
                 return cand
-    raise SystemExit("S4 could not find origin/main or main. Pass --baseline.")
+    raise SystemExit("S4 could not find origin/main, main, origin/master, or master. Pass --baseline.")
 
 
 def run_build(data_path: Path, out_dir: Path, force: bool, slug: str | None) -> str:
     if not BUILD_MAP.is_file():
         raise SystemExit(f"vendored build-map.mjs is missing: {BUILD_MAP}")
-    node = subprocess.run(["node", "--version"], capture_output=True, text=True)
+    node_bin = shutil.which("node")
+    if not node_bin:
+        raise SystemExit("node is required to build the three-pane map (vendor/xfg-coding-map/scripts/build-map.mjs)")
+    try:
+        node = subprocess.run([node_bin, "--version"], capture_output=True, text=True)
+    except OSError as exc:
+        raise SystemExit(
+            f"node is required to build the three-pane map (vendor/xfg-coding-map/scripts/build-map.mjs): {exc}"
+        ) from exc
     if node.returncode != 0:
         raise SystemExit("node is required to build the three-pane map (vendor/xfg-coding-map/scripts/build-map.mjs)")
-    cmd = ["node", str(BUILD_MAP), "--data", str(data_path), "--out", str(out_dir)]
+    cmd = [node_bin, str(BUILD_MAP), "--data", str(data_path), "--out", str(out_dir)]
     if slug:
         cmd.extend(["--slug", slug])
     if force:
         cmd.append("--force")
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        timeout_sec = max(5, int(os.environ.get("CODEMAP_XFG_TIMEOUT", "120")))
+    except ValueError:
+        timeout_sec = 120
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_sec,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(
+            f"build-map.mjs timed out after {timeout_sec}s (override via CODEMAP_XFG_TIMEOUT)"
+        ) from exc
     output = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode != 0:
         raise SystemExit(output.strip() or "build-map.mjs failed")
     return output
+
+
+def _read_json_object(path: Path, label: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"failed to read {label} JSON ({path}): {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise SystemExit(f"invalid {label} JSON ({path}): root must be an object")
+    return parsed
 
 
 def generate(
@@ -1642,7 +1919,7 @@ def generate(
         slug = require_slug(slug, "--slug")
 
     if data_file:
-        payload = json.loads(data_file.read_text(encoding="utf-8"))
+        payload = _read_json_object(data_file, "--data")
         raw_slug = slug or (payload.get("meta") or {}).get("slug") or "hand-map"
         slug_value = require_slug(str(raw_slug), "--slug" if slug else "meta.slug")
         map_dir = allocate_map_dir(out_dir, slug_value)
@@ -1653,12 +1930,20 @@ def generate(
         if data_file.resolve() != dest.resolve():
             dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         log = run_build(data_file if data_file.resolve() != dest.resolve() else dest, map_dir, force, slug_value)
-        return {"scenario": scenario, "slug": slug_value, "json": str(dest), "dir": str(map_dir), "log": log, "hand": True}
+        return {
+            "scenario": scenario,
+            "slug": slug_value,
+            "json": str(dest),
+            "html": str(map_dir / f"{slug_value}.html"),
+            "dir": str(map_dir),
+            "log": log,
+            "hand": True,
+        }
 
     cm_path = out_dir / "codemap.json"
     if not cm_path.is_file():
         raise SystemExit(f"codemap.json not found under {out_dir}; run analyze first")
-    codemap = json.loads(cm_path.read_text(encoding="utf-8"))
+    codemap = _read_json_object(cm_path, "codemap.json")
     overview, narratives = load_narratives(out_dir)
     diff = None
     if scenario in {"s2", "s4"}:

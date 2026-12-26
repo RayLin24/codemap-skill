@@ -61,11 +61,11 @@ def main() -> None:
         # 4. trace & impact & status
         out_trace = run([sys.executable, str(CODEMAP_PY), "trace", "leave", "--repo", str(be_repo)])
         assert "leave_requests" in out_trace, out_trace
-        assert "POST /leaves/{leave_id}/approve" in out_trace, out_trace
+        assert "POST /api/v1/leaves/{leave_id}/approve" in out_trace, out_trace
 
         out_impact = run([sys.executable, str(CODEMAP_PY), "impact", "LeaveService", "--repo", str(be_repo), "--depth", "4"])
         assert "Impacted Features: leave" in out_impact, out_impact
-        assert "POST /leaves/{leave_id}/approve" in out_impact, out_impact
+        assert "POST /api/v1/leaves/{leave_id}/approve" in out_impact, out_impact
 
         out_status = run([sys.executable, str(CODEMAP_PY), "status", str(be_repo)])
         assert "OVERVIEW: yes" in out_status, out_status

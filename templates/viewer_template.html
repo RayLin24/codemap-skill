@@ -263,7 +263,9 @@
     width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
   }
   .nav-dot.ready { background: var(--green); }
+  .nav-dot.draft { background: transparent; border: 1.8px solid var(--cyan); }
   .nav-dot.skeleton { background: var(--amber); }
+  .nav-dot.stale { background: var(--rose); box-shadow: 0 0 0 2px var(--rose-soft); }
   .nav-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-count {
     font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 11px;
@@ -839,6 +841,58 @@
   .empty-state p { margin: 8px 0 14px; font-size: 13.5px; }
   .suggest-chips { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
 
+  .hero-actions {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
+  }
+  .dep-node { cursor: pointer; transition: opacity .15s var(--ease); }
+  .dep-node:hover rect { stroke-width: 2.3; filter: brightness(0.98); }
+  .dep-node:focus-visible rect { stroke-width: 2.5; }
+
+  .back-to-top {
+    position: fixed; right: 24px; bottom: 24px; z-index: 95;
+    width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2);
+    box-shadow: var(--shadow-md); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    opacity: 0; pointer-events: none; transform: translateY(10px);
+    transition: opacity .18s var(--ease), transform .18s var(--ease), border-color .15s, color .15s;
+  }
+  .back-to-top.visible { opacity: 1; pointer-events: auto; transform: translateY(0); }
+  .back-to-top:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 150;
+    background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(3px);
+    display: flex; align-items: center; justify-content: center; padding: 18px;
+  }
+  .modal-backdrop[hidden] { display: none !important; }
+  .modal-dialog {
+    width: 100%; max-width: 560px; max-height: 86vh; overflow-y: auto;
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md); padding: 20px 22px;
+  }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border);
+  }
+  .modal-head h2 { margin: 0; font-size: 16px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
+  .modal-section-title { font-size: 12px; font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; margin: 14px 0 8px; }
+  .shortcut-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+  .shortcut-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border-radius: 8px; background: var(--surface-inset); border: 1px solid var(--border);
+    font-size: 12.5px; color: var(--text-2);
+  }
+  .kbd-chip {
+    font-family: var(--mono); font-size: 11px; font-weight: 600;
+    padding: 1px 6px; border-radius: 5px; background: var(--surface);
+    border: 1px solid var(--border-strong); color: var(--text); white-space: nowrap;
+  }
+  .legend-grid { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12.5px; color: var(--text-2); }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 7px; background: var(--surface-inset); border: 1px solid var(--border); }
+
   .toast {
     position: fixed; bottom: 22px; right: 24px; background: #0f172a; color: #f8fafc;
     border: 1px solid rgba(255, 255, 255, 0.12); padding: 10px 16px; border-radius: 10px;
@@ -927,6 +981,132 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   }
+  @media print {
+    :root, [data-theme="dark"] {
+      --bg: #ffffff;
+      --bg-subtle: #f8fafc;
+      --surface: #ffffff;
+      --surface-hover: #ffffff;
+      --surface-inset: #f8fafc;
+      --border: #cbd5e1;
+      --border-strong: #94a3b8;
+      --text: #0f172a;
+      --text-2: #334155;
+      --text-3: #475569;
+      --hero-bg: #ffffff;
+    }
+    html, body, .app, .workspace, .main {
+      height: auto !important;
+      max-width: none !important;
+      overflow: visible !important;
+      display: block !important;
+      background: #ffffff !important;
+      color: #0f172a !important;
+    }
+    .main { padding: 0 !important; }
+    .container { max-width: none !important; animation: none !important; }
+    .topbar, .sidebar, .drawer-backdrop, .toast, .skip-link,
+    .tabs-bar, .diagram-tools, .filter-bar, .inline-filter, .seg-switch,
+    .hero-actions, .back-to-top, .modal-backdrop {
+      display: none !important;
+    }
+    .hero, .card, .step-card, .rule-card, .tldr-card, .example-card, .endpoint-card, .bf-node {
+      box-shadow: none !important;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .endpoint-body { display: block !important; }
+    .diagram-stage { overflow: visible !important; }
+    .diagram-stage svg { max-width: 100% !important; height: auto !important; }
+    .table-wrap { overflow: visible !important; }
+    a.code-chip { text-decoration: none; }
+  }
+
+  /* Round 4 UX additions: Health gauge, Diff banner, Command Palette, Compact mode, Highlight, Job/GQL badges */
+  .health-gauge {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 6px 12px 6px 8px; border-radius: 12px;
+    background: var(--surface-inset); border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .health-gauge svg { display: block; flex-shrink: 0; }
+  .health-gauge-meta { display: flex; flex-direction: column; line-height: 1.25; }
+  .health-gauge-title { font-size: 11px; color: var(--text-3); font-weight: 600; }
+  .health-gauge-grade { font-size: 13.5px; font-weight: 700; color: var(--text); }
+
+  .diff-banner {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+    padding: 11px 16px; margin-bottom: 18px; border-radius: var(--radius-md);
+    background: var(--accent-soft); border: 1px solid var(--accent-border);
+    font-size: 12.8px; color: var(--text);
+  }
+  .diff-banner strong { color: var(--accent); display: inline-flex; align-items: center; gap: 6px; }
+
+  .m-JOB, .m-CRON, .m-QUEUE { background: var(--purple-soft); color: var(--purple); border: 1px solid var(--purple-border); }
+  .m-QUERY, .m-MUTATION, .m-SUBSCRIPTION, .m-GQL { background: var(--cyan-soft); color: var(--cyan); border: 1px solid var(--cyan-border); }
+
+  mark.hl {
+    background: var(--amber-soft); color: var(--amber);
+    padding: 0 2px; border-radius: 3px; font-weight: 600;
+  }
+
+  .pin-btn.pinned {
+    border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber);
+  }
+  .pin-star { color: var(--amber); display: inline-flex; align-items: center; }
+
+  /* Command Palette */
+  .cmd-dialog {
+    width: 100%; max-width: 620px; max-height: 80vh; display: flex; flex-direction: column;
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md); overflow: hidden;
+  }
+  .cmd-input-wrap {
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .cmd-input {
+    flex: 1; border: none; outline: none; background: transparent;
+    color: var(--text); font-size: 14.5px;
+  }
+  .cmd-input::placeholder { color: var(--text-3); }
+  .cmd-list {
+    overflow-y: auto; max-height: 52vh; padding: 8px;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .cmd-item {
+    width: 100%; display: flex; align-items: center; gap: 10px;
+    padding: 9px 12px; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--text); cursor: pointer; text-align: left;
+    font-size: 13px; transition: background .1s, border-color .1s;
+  }
+  .cmd-item:hover, .cmd-item.active {
+    background: var(--accent-soft); border-color: var(--accent-border);
+  }
+  .cmd-item-main { flex: 1; min-width: 0; }
+  .cmd-item-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmd-item-sub { font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmd-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 14px; border-top: 1px solid var(--border); background: var(--surface-inset);
+    font-size: 11.5px; color: var(--text-3);
+  }
+
+  /* Compact reading density (#79) */
+  body.compact { font-size: 13px; line-height: 1.52; }
+  body.compact .main { padding: 16px 24px 48px; }
+  body.compact .hero { padding: 15px 18px; margin-bottom: 12px; }
+  body.compact .hero h1 { font-size: 19px; }
+  body.compact .card { padding: 13px 15px; margin-bottom: 12px; }
+  body.compact .card-head { margin-bottom: 10px; }
+  body.compact .metrics-grid { gap: 8px; margin-bottom: 14px; }
+  body.compact .metric-card { padding: 10px 12px; }
+  body.compact .feat-mini { padding: 11px 13px; }
+  body.compact th, body.compact td { padding: 6px 9px; font-size: 12.2px; }
+  body.compact .step-card { padding: 10px 12px; gap: 10px; }
+  body.compact .bf-body { padding: 8px 11px; }
+  body.compact .nav-item { padding: 5px 8px; font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -949,27 +1129,46 @@
       <span class="search-ico" aria-hidden="true">
         <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
       </span>
-      <input id="searchInput" class="search-input" type="search" aria-label="全局搜索模块、接口、数据库表与函数" placeholder="搜索业务模块、接口 /api/...、数据库表、函数..." />
+      <input id="searchInput" class="search-input" type="search" aria-label="全局搜索模块、接口、任务、数据库表与函数" placeholder="搜索业务模块、接口 /api/...、任务、库表、函数..." />
       <button id="searchClear" class="search-clear" aria-label="清空搜索">
         <svg class="ico ico-xs" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
-      <span class="kbd-hint" aria-hidden="true">Ctrl K</span>
+      <span class="kbd-hint" aria-hidden="true">/ 搜索</span>
     </div>
     <div class="topbar-right">
+      <button id="cmdPaletteBtn" class="icon-btn" title="快速命令面板（Ctrl+K / Cmd+K）" aria-label="打开命令面板" aria-haspopup="dialog">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <span class="btn-label">命令</span>
+        <kbd class="kbd-chip" style="font-size:10px;padding:0 4px">Ctrl K</kbd>
+      </button>
       <label class="control-wrap" title="点击代码芯片时的 IDE 跳转协议">
         <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
         <span class="ctrl-label">IDE</span>
         <select id="ideSelect" class="ide-select" aria-label="选择 IDE 跳转协议">
-          <option value="jetbrains-auto">PyCharm + WebStorm</option>
+          <option value="jetbrains-auto">JetBrains 智能匹配</option>
           <option value="pycharm">PyCharm</option>
           <option value="webstorm">WebStorm</option>
           <option value="idea">IntelliJ IDEA</option>
+          <option value="goland">GoLand</option>
+          <option value="rider">Rider</option>
+          <option value="rustrover">RustRover</option>
+          <option value="phpstorm">PhpStorm</option>
+          <option value="rubymine">RubyMine</option>
           <option value="cursor">Cursor</option>
           <option value="vscode">VS Code</option>
           <option value="antigravity">Antigravity</option>
           <option value="copy">仅复制路径</option>
         </select>
       </label>
+      <button id="densityBtn" class="icon-btn" title="切换舒适 / 紧凑阅读密度" aria-label="切换阅读密度"></button>
+      <button id="helpBtn" class="icon-btn" title="快捷键与状态图例（按 ? 键打开）" aria-label="快捷键与状态图例" aria-haspopup="dialog">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+        <span class="btn-label">快捷键</span>
+      </button>
+      <button id="printBtn" class="icon-btn" title="打印或导出当前视图为 PDF" aria-label="打印或导出 PDF">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+        <span class="btn-label">打印/PDF</span>
+      </button>
       <button id="themeBtn" class="icon-btn" aria-label="切换浅色或深色主题"></button>
     </div>
   </header>
@@ -980,6 +1179,58 @@
     <main class="main" id="mainScroll" tabindex="-1"><div class="container" id="mainView"></div></main>
   </div>
 </div>
+<button id="backToTopBtn" class="back-to-top" title="回到顶部" aria-label="回到顶部">
+  <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+</button>
+<div id="cmdPalette" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cmdPaletteTitle" hidden>
+  <div class="cmd-dialog">
+    <div class="cmd-input-wrap">
+      <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="cmdPaletteInput" class="cmd-input" type="search" aria-label="命令面板快速跳转" placeholder="输入模块名、接口路径、异步任务、GraphQL、页面或库表名..." />
+      <button id="cmdPaletteClose" class="mini-btn" type="button" aria-label="关闭命令面板">Esc</button>
+    </div>
+    <h2 id="cmdPaletteTitle" style="position:absolute;left:-9999px">快速命令面板</h2>
+    <div id="cmdPaletteList" class="cmd-list" role="listbox"></div>
+    <div class="cmd-foot">
+      <span><kbd class="kbd-chip">↑</kbd> <kbd class="kbd-chip">↓</kbd> 选择 · <kbd class="kbd-chip">Enter</kbd> 跳转 · <kbd class="kbd-chip">Esc</kbd> 关闭</span>
+      <span id="cmdPaletteCount"></span>
+    </div>
+  </div>
+</div>
+<div id="helpModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle" hidden>
+  <div class="modal-dialog">
+    <div class="modal-head">
+      <h2 id="helpModalTitle">快捷键与图例说明</h2>
+      <button id="helpModalClose" class="mini-btn" type="button" aria-label="关闭帮助弹窗">关闭 (Esc)</button>
+    </div>
+    <div class="modal-section-title">键盘快捷键</div>
+    <div class="shortcut-list">
+      <div class="shortcut-row"><span>快速命令面板</span><kbd class="kbd-chip">Ctrl K</kbd></div>
+      <div class="shortcut-row"><span>全局搜索</span><kbd class="kbd-chip">/</kbd></div>
+      <div class="shortcut-row"><span>打开 / 关闭本帮助</span><kbd class="kbd-chip">?</kbd></div>
+      <div class="shortcut-row"><span>上一个 / 下一个模块</span><span><kbd class="kbd-chip">[</kbd> / <kbd class="kbd-chip">]</kbd></span></div>
+      <div class="shortcut-row"><span>切换模块详情标签页</span><kbd class="kbd-chip">1</kbd>–<kbd class="kbd-chip">5</kbd></div>
+      <div class="shortcut-row"><span>关闭弹窗或清空搜索</span><kbd class="kbd-chip">Esc</kbd></div>
+    </div>
+    <div class="modal-section-title">模块状态圆点图例</div>
+    <div class="legend-grid">
+      <span class="legend-item"><span class="nav-dot ready"></span>已精讲</span>
+      <span class="legend-item"><span class="nav-dot draft"></span>草稿（待润色）</span>
+      <span class="legend-item"><span class="nav-dot skeleton"></span>待精讲（仅骨架）</span>
+      <span class="legend-item"><span class="nav-dot stale"></span>源码已变更（待刷新）</span>
+    </div>
+    <div class="modal-section-title">架构分层配色</div>
+    <div class="legend-grid">
+      <span class="role-badge r-frontend">前端页面</span>
+      <span class="role-badge r-fe_api">前端API</span>
+      <span class="role-badge r-api">后端接口</span>
+      <span class="role-badge r-service">业务服务</span>
+      <span class="role-badge r-domain">领域规则</span>
+      <span class="role-badge r-db">数据库/仓储</span>
+      <span class="role-badge r-external">外部服务</span>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -988,21 +1239,55 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
 <script>
 (function() {
   const DATA = window.__CODEMAP_DATA__;
+  const PIN_STORAGE_KEY = "codemap_pinned_" + String(DATA.title || DATA.primary_repo || "default").slice(0, 60);
+  function loadPinnedSet() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PIN_STORAGE_KEY) || "[]");
+      return new Set(Array.isArray(raw) ? raw.map(String) : []);
+    } catch (_) {
+      return new Set();
+    }
+  }
+  function resolveInitialIde() {
+    const saved = localStorage.getItem("codemap_ide");
+    if (saved) return saved;
+    const cfgIde = String(DATA.default_ide || "").trim().toLowerCase();
+    if (!cfgIde) return "cursor";
+    if (cfgIde === "auto") return "jetbrains-auto";
+    const valid = new Set(["jetbrains-auto", "pycharm", "webstorm", "idea", "goland", "rider", "rustrover", "phpstorm", "rubymine", "cursor", "vscode", "antigravity", "copy"]);
+    return valid.has(cfgIde) ? cfgIde : "cursor";
+  }
+
   const state = {
     view: "overview",       // "overview" | "feature:<key>" | "tables" | "fullstack"
     tab: "flow",            // "flow" | "rules" | "chains" | "tables" | "files"
     overviewGroup: "ALL",
     tableFilter: "",
+    fsSubTab: "matched",    // "matched" | "unmatched_fe" | "unmatched_be"
     fsMethodFilter: "ALL",
     fsQuery: "",
     collapsedGroups: new Set(),
+    pinned: loadPinnedSet(),
     search: "",
     hideNoise: true,
     drawerOpen: false,
     flowLayout: localStorage.getItem("codemap_flow_layout") || "grid", // "grid" | "rail"
-    ide: localStorage.getItem("codemap_ide") || "cursor",
+    density: localStorage.getItem("codemap_density") || "comfortable", // "comfortable" | "compact"
+    ide: resolveInitialIde(),
     theme: location.hash.includes("theme=dark") ? "dark" : (localStorage.getItem("codemap_theme") || "light"),
   };
+
+  function togglePin(fkey) {
+    if (!fkey) return;
+    const adding = !state.pinned.has(fkey);
+    if (adding) state.pinned.add(fkey);
+    else state.pinned.delete(fkey);
+    try {
+      localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify([...state.pinned]));
+    } catch (_) {}
+    showToast(adding ? "已收藏该模块" : "已取消收藏");
+    renderAll();
+  }
 
   /* Crisp unified Lucide SVG icon set (1.75px stroke, zero emojis) */
   const ICONS = {
@@ -1045,6 +1330,10 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
     inout: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/><circle cx="4" cy="12" r="2"/>',
     lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+    starFill: '<polygon fill="currentColor" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+    zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
   };
 
   function icon(name, cls = "") {
@@ -1077,6 +1366,19 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       .replace(/"/g, "&quot;");
   }
 
+  function highlightText(s, query) {
+    const safe = esc(s);
+    const q = String(query || "").trim();
+    if (!q) return safe;
+    const escapedQ = esc(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (!escapedQ) return safe;
+    try {
+      return safe.replace(new RegExp(`(${escapedQ})`, "gi"), '<mark class="hl">$1</mark>');
+    } catch (_) {
+      return safe;
+    }
+  }
+
   function cleanTicks(s) {
     return String(s || "").replace(/`/g, "");
   }
@@ -1087,6 +1389,31 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     t.classList.add("show");
     clearTimeout(t._tid);
     t._tid = setTimeout(() => t.classList.remove("show"), 2400);
+  }
+
+  function copyText(text, successMsg) {
+    const val = String(text || "");
+    const fallback = () => {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = val;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast(ok ? successMsg : "复制失败，请手动复制");
+      } catch (_) {
+        showToast("复制失败，请手动复制");
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(val).then(() => showToast(successMsg)).catch(fallback);
+    } else {
+      fallback();
+    }
   }
 
   function absPath(relFile, repoHint) {
@@ -1100,17 +1427,25 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     return root.replace(/\\/g, "/").replace(/\/$/, "") + "/" + relFile.replace(/^\/+/, "");
   }
 
+  const JETBRAINS_SCHEMES = new Set(["pycharm", "webstorm", "idea", "goland", "rider", "rustrover", "phpstorm", "rubymine"]);
+
   function ideHref(relFile, line, repoHint) {
     const full = absPath(relFile, repoHint);
     const ln = line ? Number(line) : 1;
     if (state.ide === "vscode") return `vscode://file/${full}:${ln}`;
     if (state.ide === "antigravity") return `antigravity://file/${full}:${ln}`;
-    if (state.ide === "pycharm") return `pycharm://open?file=${encodeURIComponent(full)}&line=${ln}`;
-    if (state.ide === "webstorm") return `webstorm://open?file=${encodeURIComponent(full)}&line=${ln}`;
-    if (state.ide === "idea") return `idea://open?file=${encodeURIComponent(full)}&line=${ln}`;
+    if (JETBRAINS_SCHEMES.has(state.ide)) return `${state.ide}://open?file=${encodeURIComponent(full)}&line=${ln}`;
     if (state.ide === "jetbrains-auto") {
-      const isFe = repoHint === "fe" || repoHint === "web" || /\.(vue|tsx|jsx|ts|js|scss|css|html)$/i.test(relFile || "");
-      const scheme = isFe ? "webstorm" : (/\.java$|\.kt$/i.test(relFile || "") ? "idea" : "pycharm");
+      const f = relFile || "";
+      const isFe = repoHint === "fe" || repoHint === "web" || /\.(vue|tsx|jsx|ts|js|scss|css|html|svelte)$/i.test(f);
+      let scheme = "pycharm";
+      if (isFe) scheme = "webstorm";
+      else if (/\.(java|kt)$/i.test(f)) scheme = "idea";
+      else if (/\.go$/i.test(f)) scheme = "goland";
+      else if (/\.cs$/i.test(f)) scheme = "rider";
+      else if (/\.rs$/i.test(f)) scheme = "rustrover";
+      else if (/\.php$/i.test(f)) scheme = "phpstorm";
+      else if (/\.rb$/i.test(f)) scheme = "rubymine";
       return `${scheme}://open?file=${encodeURIComponent(full)}&line=${ln}`;
     }
     if (state.ide === "copy") return "#copy";
@@ -1228,7 +1563,8 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     return `<div class="tldr-grid">${tldr.map((t, i) => {
       const [ico, defKey] = KEYS[i % KEYS.length];
       const k = (t && typeof t === "object") ? (t.k || defKey) : defKey;
-      const v = (t && typeof t === "object") ? (t.v || "") : t;
+      let v = String((t && typeof t === "object") ? (t.v || "") : (t || "")).trim();
+      if (v.startsWith(k + "：") || v.startsWith(k + ":")) v = v.slice(k.length + 1).trim();
       return `<div class="tldr-card"><div class="tldr-ico">${icon(ico, "ico-sm")}</div><div><div class="tldr-k">${esc(k)}</div><div class="tldr-v">${txt(v)}</div></div></div>`;
     }).join("")}</div>`;
   }
@@ -1269,7 +1605,9 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     if (raw === "tables") { state.view = "tables"; return; }
     if (raw.startsWith("feature/")) {
       const [pathPart, qs] = raw.split("?");
-      const fk = decodeURIComponent(pathPart.slice("feature/".length));
+      let fk = "";
+      try { fk = decodeURIComponent(pathPart.slice("feature/".length)); }
+      catch (_) { state.view = "overview"; return; }
       if ((DATA.features || []).some(f => f.key === fk)) {
         state.view = `feature:${fk}`;
         const params = new URLSearchParams(qs || "");
@@ -1331,15 +1669,15 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     let html = `
       <div class="nav-section">
         <div class="nav-static-head">全局视图</div>
-        <button class="nav-item ${state.view === "overview" && !state.search ? "active" : ""}" data-nav="overview">
+        <button class="nav-item ${state.view === "overview" && !state.search ? "active" : ""}" ${state.view === "overview" && !state.search ? 'aria-current="page"' : ""} data-nav="overview">
           ${icon("compass", "ico-sm")}<span class="nav-label">系统总览与分层</span>
         </button>
         ${DATA.mode === "fullstack" ? `
-        <button class="nav-item ${state.view === "fullstack" && !state.search ? "active" : ""}" data-nav="fullstack">
+        <button class="nav-item ${state.view === "fullstack" && !state.search ? "active" : ""}" ${state.view === "fullstack" && !state.search ? 'aria-current="page"' : ""} data-nav="fullstack">
           ${icon("link", "ico-sm")}<span class="nav-label">前后端全栈对照</span>
           <span class="nav-count">${(DATA.matched_links || []).length}</span>
         </button>` : ""}
-        <button class="nav-item ${state.view === "tables" && !state.search ? "active" : ""}" data-nav="tables">
+        <button class="nav-item ${state.view === "tables" && !state.search ? "active" : ""}" ${state.view === "tables" && !state.search ? 'aria-current="page"' : ""} data-nav="tables">
           ${icon("database", "ico-sm")}<span class="nav-label">数据库表全集</span>
           <span class="nav-count">${(DATA.all_tables || []).length}</span>
         </button>
@@ -1358,10 +1696,14 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
           <div class="nav-group-list">
             ${list.map(f => {
               const active = state.view === `feature:${f.key}` && !state.search;
+              const dotCls = f.is_stale ? "stale" : (f.is_draft ? "draft" : (f.has_narrative ? "ready" : "skeleton"));
+              const statusLabel = f.is_stale ? "代码已变更·待刷新" : (f.is_draft ? "草稿·待润色" : (f.has_narrative ? "已精讲" : "待精讲"));
+              const pinHtml = state.pinned.has(f.key) ? `<span class="pin-star" title="已收藏">${icon("starFill", "ico-xs")}</span>` : "";
               return `
-                <button class="nav-item ${active ? "active" : ""}" data-nav="feature:${esc(f.key)}" title="${esc(f.zh_name)} (${esc(f.key)})">
-                  <span class="nav-dot ${f.has_narrative ? "ready" : "skeleton"}" aria-hidden="true"></span>
+                <button class="nav-item ${active ? "active" : ""}" ${active ? 'aria-current="page"' : ""} data-nav="feature:${esc(f.key)}" title="${esc(f.zh_name)} (${esc(f.key)}) — ${statusLabel}">
+                  <span class="nav-dot ${dotCls}" aria-hidden="true"></span>
                   <span class="nav-label">${esc(f.zh_name || f.key)}</span>
+                  ${pinHtml}
                   <span class="nav-count">${f.entry_count || 0}</span>
                 </button>`;
             }).join("")}
@@ -1462,29 +1804,42 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     return pals.service;
   }
 
+  let svgUidSeq = 0;
+  function nextSvgUid(prefix) {
+    svgUidSeq += 1;
+    return `${prefix}${svgUidSeq}`;
+  }
+
   function renderSequenceSVG(mermaidText) {
     const rawLines = String(mermaidText || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const participants = [];
     const pMap = new Map();
     function ensureP(id, label) {
-      if (!pMap.has(id)) {
-        const p = { id, label: label || id };
-        pMap.set(id, p);
+      const cleanId = String(id || "").replace(/^["']|["']$/g, "").trim();
+      if (!cleanId) return;
+      if (!pMap.has(cleanId)) {
+        const p = { id: cleanId, label: label || cleanId };
+        pMap.set(cleanId, p);
         participants.push(p);
-      } else if (label && pMap.get(id).label === id) {
-        pMap.get(id).label = label;
+      } else if (label && pMap.get(cleanId).label === cleanId) {
+        pMap.get(cleanId).label = label;
       }
     }
 
     const events = [];
-    const msgRe = /^([A-Za-z0-9_.-]+?)\s*(-->>|->>|-->|->|--x|-x)[+-]?\s*([A-Za-z0-9_.-]+?)\s*:\s*(.*)$/;
+    const msgRe = /^("[^"]+"|'[^']+'|[A-Za-z0-9_.-]+?)\s*(-->>|->>|-->|->|--x|-x)[+-]?\s*("[^"]+"|'[^']+'|[A-Za-z0-9_.-]+?)\s*:\s*(.*)$/;
     for (const ln of rawLines) {
       if (/^sequenceDiagram\b/i.test(ln) || /^%%/.test(ln) || /^(activate|deactivate)\b/i.test(ln)) continue;
-      let m = ln.match(/^(?:participant|actor)\s+([A-Za-z0-9_.-]+)(?:\s+as\s+(.+))?$/i);
-      if (m) { ensureP(m[1], (m[2] || m[1]).replace(/^["']|["']$/g, "").trim()); continue; }
+      let m = ln.match(/^(?:participant|actor)\s+("[^"]+"|'[^']+'|[A-Za-z0-9_.-]+)(?:\s+as\s+(.+))?$/i);
+      if (m) {
+        const pid = m[1].replace(/^["']|["']$/g, "").trim();
+        const plbl = (m[2] || pid).replace(/^["']|["']$/g, "").trim();
+        ensureP(pid, plbl);
+        continue;
+      }
       m = ln.match(/^Note\s+(over|left of|right of)\s+([^:]+):\s*(.*)$/i);
       if (m) {
-        const targets = m[2].split(",").map(s => s.trim()).filter(Boolean);
+        const targets = m[2].split(",").map(s => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
         targets.forEach(t => ensureP(t));
         events.push({ type: "note", pos: m[1].toLowerCase(), targets, text: m[3].trim() });
         continue;
@@ -1496,7 +1851,10 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       if (/^end$/i.test(ln)) { events.push({ type: "block_end" }); continue; }
       m = ln.match(msgRe);
       if (m) {
-        const [, from, arrow, to, text] = m;
+        const from = m[1].replace(/^["']|["']$/g, "").trim();
+        const arrow = m[2];
+        const to = m[3].replace(/^["']|["']$/g, "").trim();
+        const text = m[4];
         ensureP(from); ensureP(to);
         events.push({ type: "msg", from, to, dashed: arrow.startsWith("--"), text: text.trim() });
       }
@@ -1592,7 +1950,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     const totalH = footY + headH + 18;
     const extraRight = positioned.some(p => p.selfCall && p.i1 === nP - 1) ? 180 : 0;
     const totalW = Math.ceil(colX[nP - 1] + boxWidths[nP - 1] / 2 + padX + extraRight);
-    const uid = "sq" + Math.random().toString(36).slice(2, 7);
+    const uid = nextSvgUid("sq");
 
     let svg = `<svg width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg" font-family="'IBM Plex Sans',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">`;
     svg += `<defs>
@@ -1693,8 +2051,16 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     const nodes = [], nSet = new Set(), edges = [];
     const addNode = id => { if (!nSet.has(id)) { nSet.add(id); nodes.push(id); } };
     const edgeRe = /^(\[\*\]|[A-Za-z0-9_.-]+)\s*-->\s*(\[\*\]|[A-Za-z0-9_.-]+)(?:\s*:\s*(.*))?$/;
+    const stateAliasRe = /^state\s+["']([^"']+)["']\s+as\s+([A-Za-z0-9_.-]+)$/i;
+    const stateDescRe = /^([A-Za-z0-9_.-]+)\s*:\s*(.+)$/;
     for (const ln of rawLines) {
-      if (/^stateDiagram/i.test(ln) || /^%%/.test(ln) || /^state\s+/.test(ln) || ln === "{" || ln === "}") continue;
+      if (/^stateDiagram/i.test(ln) || /^%%/.test(ln) || ln === "{" || ln === "}") continue;
+      const aliasM = ln.match(stateAliasRe);
+      if (aliasM) {
+        if (!descMap[aliasM[2]]) descMap[aliasM[2]] = aliasM[1].trim();
+        continue;
+      }
+      if (/^state\s+/i.test(ln)) continue;
       const m = ln.match(edgeRe);
       if (m) {
         let [, src, dst, lbl] = m;
@@ -1702,6 +2068,11 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
         if (dst === "[*]") dst = "__END__";
         addNode(src); addNode(dst);
         edges.push({ src, dst, label: (lbl || "").trim() });
+        continue;
+      }
+      const descM = ln.match(stateDescRe);
+      if (descM && !descMap[descM[1]]) {
+        descMap[descM[1]] = descM[2].trim();
       }
     }
     if (!nodes.length || !edges.length) return "";
@@ -1748,7 +2119,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     });
 
     const totalW = Math.ceil(curX + padX);
-    const uid = "sm" + Math.random().toString(36).slice(2, 7);
+    const uid = nextSvgUid("sm");
     let svg = `<svg width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg" font-family="'IBM Plex Sans',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">`;
     svg += `<defs><marker id="${uid}-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="${isDark ? "#60a5fa" : "#475569"}"/></marker></defs>`;
 
@@ -1815,20 +2186,281 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     return svg;
   }
 
-  function diagramCard(icoName, title, svgHtml, mermaidSrc, filePrefix) {
-    const cid = "dg-" + Math.random().toString(36).slice(2, 8);
+  function renderFeatureDepsSVG(feats) {
+    const byKey = new Map((feats || []).map(f => [f.key, f]));
+    const edges = [];
+    const nodeKeys = new Set();
+    (feats || []).forEach(f => {
+      Object.entries(f.depends_on || {}).forEach(([dst, cnt]) => {
+        if (dst !== f.key && byKey.has(dst)) {
+          edges.push({ src: f.key, dst, cnt: Number(cnt) || 1 });
+          nodeKeys.add(f.key);
+          nodeKeys.add(dst);
+        }
+      });
+    });
+    if (!edges.length) return "";
+    edges.sort((a, b) => (b.cnt - a.cnt) || a.src.localeCompare(b.src) || a.dst.localeCompare(b.dst));
+    const shownEdges = edges.slice(0, 28);
+    const activeSet = new Set();
+    shownEdges.forEach(e => { activeSet.add(e.src); activeSet.add(e.dst); });
+    const nodes = [...activeSet].sort();
+
+    const adj = new Map(nodes.map(n => [n, []]));
+    const indeg = new Map(nodes.map(n => [n, 0]));
+    shownEdges.forEach(e => { adj.get(e.src).push(e.dst); indeg.set(e.dst, (indeg.get(e.dst) || 0) + 1); });
+
+    const layer = new Map(), queue = [];
+    nodes.forEach(n => { if ((indeg.get(n) || 0) === 0) { layer.set(n, 0); queue.push(n); } });
+    if (!queue.length) { layer.set(nodes[0], 0); queue.push(nodes[0]); }
+    while (queue.length) {
+      const cur = queue.shift(), cl = layer.get(cur);
+      for (const nxt of adj.get(cur)) {
+        if (!layer.has(nxt)) { layer.set(nxt, Math.min(cl + 1, 5)); queue.push(nxt); }
+      }
+    }
+    nodes.forEach(n => { if (!layer.has(n)) layer.set(n, 1); });
+
+    const byLayer = new Map();
+    nodes.forEach(n => { const l = layer.get(n); if (!byLayer.has(l)) byLayer.set(l, []); byLayer.get(l).push(n); });
+    const sortedLayers = [...byLayer.keys()].sort((a, b) => a - b);
+
+    const isDark = state.theme === "dark";
+    const textMuted = isDark ? "#94a3b8" : "#64748b";
+    const surfaceBg = isDark ? "#111827" : "#ffffff";
+    const strokeCol = isDark ? "#60a5fa" : "#2563eb";
+    const pals = roleColors();
+    const colGap = 220, rowGap = 86, padX = 40, padY = 38;
+    const maxRows = Math.max(...sortedLayers.map(l => byLayer.get(l).length));
+    const totalH = Math.max(170, padY * 2 + (maxRows - 1) * rowGap + 60);
+    const pos = new Map();
+
+    let curX = padX;
+    sortedLayers.forEach((l, li) => {
+      const grp = byLayer.get(l);
+      const maxW = Math.max(148, ...grp.map(k => {
+        const f = byKey.get(k);
+        return Math.min(220, Math.ceil(Math.max(visualWidth(f.zh_name || k, 12.5), visualWidth(k, 10.5)) + 30));
+      }));
+      const cx = curX + maxW / 2;
+      const startY = (totalH - (grp.length - 1) * rowGap) / 2;
+      grp.forEach((k, ri) => pos.set(k, { x: cx, y: startY + ri * rowGap, w: maxW, h: 50 }));
+      curX += maxW + (li < sortedLayers.length - 1 ? colGap - 40 : 0);
+    });
+    const totalW = Math.ceil(curX + padX);
+    const uid = nextSvgUid("fd");
+
+    let svg = `<svg width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg" font-family="'IBM Plex Sans',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">`;
+    svg += `<defs><marker id="${uid}-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="${strokeCol}"/></marker></defs>`;
+
+    let backIdx = 0;
+    for (const e of shownEdges) {
+      const a = pos.get(e.src), b = pos.get(e.dst);
+      if (!a || !b) continue;
+      const la = layer.get(e.src), lb = layer.get(e.dst);
+      let d = "", lx = 0, ly = 0;
+      if (lb > la) {
+        const x1 = a.x + a.w / 2, y1 = a.y, x2 = b.x - b.w / 2 - 4, y2 = b.y;
+        const dx = Math.max(34, (x2 - x1) * 0.45);
+        d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2; ly = (y1 + y2) / 2 - 6;
+      } else if (lb === la) {
+        const dir = b.y > a.y ? 1 : -1;
+        const y1 = a.y + dir * (a.h / 2), y2 = b.y - dir * (b.h / 2 + 4);
+        d = `M ${a.x} ${y1} C ${a.x + 28} ${(y1 + y2) / 2}, ${b.x + 28} ${(y1 + y2) / 2}, ${b.x} ${y2}`;
+        lx = a.x + 30; ly = (y1 + y2) / 2;
+      } else {
+        backIdx++;
+        const arcY = Math.max(a.y, b.y) + 42 + backIdx * 16;
+        d = `M ${a.x} ${a.y + a.h / 2} C ${a.x} ${arcY}, ${b.x} ${arcY}, ${b.x} ${b.y + b.h / 2 + 4}`;
+        lx = (a.x + b.x) / 2; ly = arcY - 6;
+      }
+      svg += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-opacity="0.72" stroke-width="1.6" marker-end="url(#${uid}-arr)"/>`;
+      const lbl = `×${e.cnt}`;
+      const tw = visualWidth(lbl, 10.5) + 10;
+      svg += `<rect x="${lx - tw / 2}" y="${ly - 10}" width="${tw}" height="14" rx="4" fill="${surfaceBg}" fill-opacity="0.92"/>`;
+      svg += `<text x="${lx}" y="${ly}" text-anchor="middle" fill="${textMuted}" font-size="10.5" font-weight="600">${esc(lbl)}</text>`;
+    }
+
+    for (const k of nodes) {
+      const p = pos.get(k);
+      const f = byKey.get(k);
+      const pal = f.is_stale ? pals.db : (f.is_draft ? pals.external : (f.has_narrative ? pals.service : pals.api));
+      const title = (f.zh_name || k).length > 14 ? (f.zh_name || k).slice(0, 13) + "…" : (f.zh_name || k);
+      svg += `<g class="dep-node" data-open-feat="${esc(k)}" role="button" tabindex="0" aria-label="打开模块 ${esc(f.zh_name || k)}">`;
+      svg += `<rect x="${p.x - p.w / 2}" y="${p.y - p.h / 2}" width="${p.w}" height="${p.h}" rx="10" fill="${pal.bg}" stroke="${pal.stroke}" stroke-width="1.5"/>`;
+      svg += `<text x="${p.x}" y="${p.y - 3}" text-anchor="middle" fill="${pal.text}" font-size="12.5" font-weight="700">${esc(title)}</text>`;
+      svg += `<text x="${p.x}" y="${p.y + 14}" text-anchor="middle" fill="${textMuted}" font-size="10.5" font-family="monospace">${esc(k)}</text>`;
+      svg += `</g>`;
+    }
+    svg += `</svg>`;
+    return svg;
+  }
+
+  function renderLayerDepsSVG(layers) {
+    const list = layers || [];
+    const byId = new Map();
+    list.forEach(l => {
+      const id = (l.repo_tag ? l.repo_tag + ":" : "") + l.name;
+      byId.set(id, { id, label: l.name, repo_tag: l.repo_tag || "", file_count: l.file_count || 0, depends_on: l.depends_on || {} });
+    });
+    const edges = [];
+    const active = new Set();
+    byId.forEach(item => {
+      const prefix = item.repo_tag ? item.repo_tag + ":" : "";
+      Object.entries(item.depends_on).forEach(([dstName, cnt]) => {
+        const dstId = byId.has(prefix + dstName) ? (prefix + dstName) : (byId.has(dstName) ? dstName : "");
+        if (dstId && dstId !== item.id) {
+          edges.push({ src: item.id, dst: dstId, cnt: Number(cnt) || 1 });
+          active.add(item.id);
+          active.add(dstId);
+        }
+      });
+    });
+    if (!edges.length) return "";
+    edges.sort((a, b) => (b.cnt - a.cnt) || a.src.localeCompare(b.src) || a.dst.localeCompare(b.dst));
+    const shownEdges = edges.slice(0, 24);
+    const activeSet = new Set();
+    shownEdges.forEach(e => { activeSet.add(e.src); activeSet.add(e.dst); });
+    const nodes = [...activeSet].sort();
+
+    const adj = new Map(nodes.map(n => [n, []]));
+    const indeg = new Map(nodes.map(n => [n, 0]));
+    shownEdges.forEach(e => { adj.get(e.src).push(e.dst); indeg.set(e.dst, (indeg.get(e.dst) || 0) + 1); });
+
+    const lvl = new Map(), queue = [];
+    nodes.forEach(n => { if ((indeg.get(n) || 0) === 0) { lvl.set(n, 0); queue.push(n); } });
+    if (!queue.length) { lvl.set(nodes[0], 0); queue.push(nodes[0]); }
+    while (queue.length) {
+      const cur = queue.shift(), cl = lvl.get(cur);
+      for (const nxt of adj.get(cur)) {
+        if (!lvl.has(nxt)) { lvl.set(nxt, Math.min(cl + 1, 5)); queue.push(nxt); }
+      }
+    }
+    nodes.forEach(n => { if (!lvl.has(n)) lvl.set(n, 1); });
+
+    const byLvl = new Map();
+    nodes.forEach(n => { const l = lvl.get(n); if (!byLvl.has(l)) byLvl.set(l, []); byLvl.get(l).push(n); });
+    const sortedLvls = [...byLvl.keys()].sort((a, b) => a - b);
+
+    const isDark = state.theme === "dark";
+    const textMuted = isDark ? "#94a3b8" : "#64748b";
+    const surfaceBg = isDark ? "#111827" : "#ffffff";
+    const strokeCol = isDark ? "#34d399" : "#059669";
+    const pals = roleColors();
+    const colGap = 210, rowGap = 82, padX = 36, padY = 34;
+    const maxRows = Math.max(...sortedLvls.map(l => byLvl.get(l).length));
+    const totalH = Math.max(160, padY * 2 + (maxRows - 1) * rowGap + 56);
+    const pos = new Map();
+
+    let curX = padX;
+    sortedLvls.forEach((l, li) => {
+      const grp = byLvl.get(l);
+      const maxW = Math.max(138, ...grp.map(k => {
+        const it = byId.get(k);
+        return Math.min(210, Math.ceil(visualWidth(it.id, 12) + 32));
+      }));
+      const cx = curX + maxW / 2;
+      const startY = (totalH - (grp.length - 1) * rowGap) / 2;
+      grp.forEach((k, ri) => pos.set(k, { x: cx, y: startY + ri * rowGap, w: maxW, h: 48 }));
+      curX += maxW + (li < sortedLvls.length - 1 ? colGap - 40 : 0);
+    });
+    const totalW = Math.ceil(curX + padX);
+    const uid = nextSvgUid("ld");
+
+    let svg = `<svg width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg" font-family="'IBM Plex Sans',-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">`;
+    svg += `<defs><marker id="${uid}-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="${strokeCol}"/></marker></defs>`;
+
+    let backIdx = 0;
+    for (const e of shownEdges) {
+      const a = pos.get(e.src), b = pos.get(e.dst);
+      if (!a || !b) continue;
+      const la = lvl.get(e.src), lb = lvl.get(e.dst);
+      let d = "", lx = 0, ly = 0;
+      if (lb > la) {
+        const x1 = a.x + a.w / 2, y1 = a.y, x2 = b.x - b.w / 2 - 4, y2 = b.y;
+        const dx = Math.max(30, (x2 - x1) * 0.45);
+        d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2; ly = (y1 + y2) / 2 - 6;
+      } else if (lb === la) {
+        const dir = b.y > a.y ? 1 : -1;
+        const y1 = a.y + dir * (a.h / 2), y2 = b.y - dir * (b.h / 2 + 4);
+        d = `M ${a.x} ${y1} C ${a.x + 26} ${(y1 + y2) / 2}, ${b.x + 26} ${(y1 + y2) / 2}, ${b.x} ${y2}`;
+        lx = a.x + 28; ly = (y1 + y2) / 2;
+      } else {
+        backIdx++;
+        const arcY = Math.max(a.y, b.y) + 40 + backIdx * 16;
+        d = `M ${a.x} ${a.y + a.h / 2} C ${a.x} ${arcY}, ${b.x} ${arcY}, ${b.x} ${b.y + b.h / 2 + 4}`;
+        lx = (a.x + b.x) / 2; ly = arcY - 6;
+      }
+      svg += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-opacity="0.72" stroke-width="1.6" marker-end="url(#${uid}-arr)"/>`;
+      const lbl = `×${e.cnt}`;
+      const tw = visualWidth(lbl, 10.5) + 10;
+      svg += `<rect x="${lx - tw / 2}" y="${ly - 10}" width="${tw}" height="14" rx="4" fill="${surfaceBg}" fill-opacity="0.92"/>`;
+      svg += `<text x="${lx}" y="${ly}" text-anchor="middle" fill="${textMuted}" font-size="10.5" font-weight="600">${esc(lbl)}</text>`;
+    }
+
+    for (const k of nodes) {
+      const p = pos.get(k);
+      const it = byId.get(k);
+      const pal = it.repo_tag === "前端" ? pals.frontend : pals.service;
+      const lbl = it.id.length > 20 ? it.id.slice(0, 19) + "…" : it.id;
+      svg += `<g>`;
+      svg += `<rect x="${p.x - p.w / 2}" y="${p.y - p.h / 2}" width="${p.w}" height="${p.h}" rx="10" fill="${pal.bg}" stroke="${pal.stroke}" stroke-width="1.5"/>`;
+      svg += `<text x="${p.x}" y="${p.y - 2}" text-anchor="middle" fill="${pal.text}" font-size="12" font-weight="700" font-family="monospace">${esc(lbl)}</text>`;
+      svg += `<text x="${p.x}" y="${p.y + 14}" text-anchor="middle" fill="${textMuted}" font-size="10.5">${it.file_count} 文件</text>`;
+      svg += `</g>`;
+    }
+    svg += `</svg>`;
+    return svg;
+  }
+
+  function renderHealthGaugeSVG(hs) {
+    const score = Math.max(0, Math.min(100, Number((hs && hs.score != null) ? hs.score : 100)));
+    const grade = String((hs && hs.grade) || (score >= 90 ? "A" : score >= 75 ? "B" : score >= 60 ? "C" : "D"));
+    const colorMap = { A: "var(--green)", B: "var(--accent)", C: "var(--amber)", D: "var(--rose)" };
+    const col = colorMap[grade] || "var(--accent)";
+    const r = 22;
+    const circ = 2 * Math.PI * r;
+    const dash = (score / 100) * circ;
+    const notes = ((hs && hs.notes) || []).join("；") || "结构健康";
     return `
-      <div class="card" data-diagram-card="${cid}">
+      <div class="health-gauge" id="healthScoreGauge" title="架构健康分 ${score}/100（${esc(grade)} 级）：${esc(notes)}">
+        <svg width="54" height="54" viewBox="0 0 54 54" aria-hidden="true">
+          <circle cx="27" cy="27" r="${r}" fill="none" stroke="var(--border)" stroke-width="5"/>
+          <circle cx="27" cy="27" r="${r}" fill="none" stroke="${col}" stroke-width="5" stroke-linecap="round"
+            stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 27 27)"/>
+          <text x="27" y="31" text-anchor="middle" fill="var(--text)" font-size="13.5" font-weight="700" font-family="var(--mono)">${score}</text>
+        </svg>
+        <div class="health-gauge-meta">
+          <span class="health-gauge-title">架构健康分</span>
+          <span class="health-gauge-grade" style="color:${col}">${esc(grade)} 级</span>
+        </div>
+      </div>`;
+  }
+
+  function svgZoomControlsHtml(cid, filePrefix) {
+    return `
+      <button type="button" class="mini-btn" data-svg-zoom-out="${cid}" title="缩小图表" aria-label="缩小图表">-</button>
+      <button type="button" class="mini-btn" data-svg-zoom-reset="${cid}" title="重置为 100%" aria-label="重置缩放">100%</button>
+      <button type="button" class="mini-btn" data-svg-zoom-in="${cid}" title="放大图表" aria-label="放大图表">+</button>
+      <button type="button" class="mini-btn" data-export-svg="${cid}" data-filename="${esc(filePrefix)}.svg">${icon("download", "ico-xs")}<span>下载 SVG</span></button>`;
+  }
+
+  function diagramCard(icoName, title, svgHtml, mermaidSrc, filePrefix) {
+    const cid = nextSvgUid("dg-");
+    return `
+      <div class="card diagram-card" data-diagram-card="${cid}">
         <div class="card-head">
           <h2>${icon(icoName)}${esc(title)}</h2>
           <div class="diagram-tools">
-            <button class="mini-btn" data-toggle-zoom="${cid}">${icon("zoomIn", "ico-xs")}<span>1:1 放大</span></button>
-            <button class="mini-btn" data-copy-mermaid="${cid}">${icon("copy", "ico-xs")}<span>复制 Mermaid</span></button>
-            <button class="mini-btn" data-export-svg="${cid}" data-filename="${esc(filePrefix)}.svg">${icon("download", "ico-xs")}<span>导出 SVG</span></button>
-            <button class="mini-btn" data-toggle-src="${cid}">${icon("code", "ico-xs")}<span>查看源码</span></button>
+            ${svgZoomControlsHtml(cid, filePrefix)}
+            <button type="button" class="mini-btn" data-toggle-zoom="${cid}">${icon("zoomIn", "ico-xs")}<span>1:1 放大</span></button>
+            <button type="button" class="mini-btn" data-copy-mermaid="${cid}">${icon("copy", "ico-xs")}<span>复制 Mermaid</span></button>
+            <button type="button" class="mini-btn" data-toggle-src="${cid}">${icon("code", "ico-xs")}<span>查看源码</span></button>
           </div>
         </div>
-        ${svgHtml ? `<div class="diagram-stage" id="${cid}-stage">${svgHtml}</div>` : ""}
+        ${svgHtml ? `<div class="diagram-stage" id="${cid}-stage" data-zoom="1">${svgHtml}</div>` : ""}
         <pre class="mermaid-pre diagram-src ${svgHtml ? "" : "open"}" id="${cid}-src">${esc(mermaidSrc)}</pre>
       </div>`;
   }
@@ -1858,42 +2490,97 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       </div>`;
   }
 
+  function overviewToMarkdown() {
+    const ov = DATA.overview || {};
+    const m = DATA.metrics || {};
+    const hs = DATA.health_score || { score: m.health_score ?? 100, grade: m.health_grade || "A" };
+    const out = [
+      `# ${ov.title || DATA.title || "CodeMap 系统总览"}`,
+      "",
+      `> 模式：${DATA.mode || "single"} · 健康分：${hs.score}/100（${hs.grade} 级） · 生成时间：${DATA.generated_at || "-"}`,
+      `> 规模：功能模块 ${m.features || (DATA.features || []).length} · 源码文件 ${m.code_files || 0} · 全栈链路 ${m.matched_routes || 0} · 库表 ${m.tables || 0} · 清洗幽灵边 ${m.pruned_ghosts || 0}`,
+      "",
+    ];
+    if (ov.summary) out.push(ov.summary, "");
+    if ((ov.tech_stack || []).length) out.push(`**技术栈：** ${ov.tech_stack.join(" · ")}`, "");
+    out.push("## 业务功能目录", "", "| 板块 | 模块 | Key | 入口数 | 库表数 | 一句话说明 |", "|---|---|---|---:|---:|---|");
+    (DATA.features || []).forEach(f => {
+      out.push(`| ${f.menu_group || "-"} | ${f.zh_name || f.key} | \`${f.key}\` | ${f.entry_count || 0} | ${f.table_count || 0} | ${f.one_liner || "-"} |`);
+    });
+    out.push("");
+    if ((DATA.layers || []).length) {
+      out.push("## 系统架构分层", "", "| 架构层 | 文件 | 符号 | 主要依赖 |", "|---|---:|---:|---|");
+      DATA.layers.forEach(l => {
+        const name = (l.repo_tag ? `${l.repo_tag}:` : "") + l.name;
+        out.push(`| \`${name}\` | ${l.file_count || 0} | ${l.symbol_count || 0} | ${l.depends_on_str || "-"} |`);
+      });
+      out.push("");
+    }
+    const findings = ov.findings || DATA.smells || [];
+    if (findings.length) {
+      out.push("## 架构体检与发现", "");
+      findings.forEach(it => out.push(typeof it === "string" ? `- ${it}` : `- **${it.title || ""}**：${it.detail || ""}`));
+      out.push("");
+    }
+    return out.join("\n").trimEnd() + "\n";
+  }
+
   /* Views */
   function renderOverview() {
     const ov = DATA.overview || {};
     const m = DATA.metrics || {};
     const feats = DATA.features || [];
+    const hs = DATA.health_score || { score: m.health_score ?? 100, grade: m.health_grade || "A", notes: [] };
 
     const groupCounts = {};
     feats.forEach(f => {
       const g = f.menu_group || "业务功能模块";
       groupCounts[g] = (groupCounts[g] || 0) + 1;
     });
+    const attentionFeats = feats.filter(f => f.is_stale || f.is_draft || !f.has_narrative);
+    const pinnedFeats = feats.filter(f => state.pinned.has(f.key));
     const visibleFeats = state.overviewGroup === "ALL"
       ? feats
-      : feats.filter(f => (f.menu_group || "业务功能模块") === state.overviewGroup);
+      : (state.overviewGroup === "__ATTENTION__"
+        ? attentionFeats
+        : (state.overviewGroup === "__PINNED__"
+          ? pinnedFeats
+          : feats.filter(f => (f.menu_group || "业务功能模块") === state.overviewGroup)));
 
     const filterPillsHtml = `
       <div class="filter-bar" role="group" aria-label="按业务板块筛选">
         <button class="filter-pill ${state.overviewGroup === "ALL" ? "active" : ""}" data-ov-group="ALL">
           <span>全部</span><span class="fp-cnt">${feats.length}</span>
         </button>
+        <button class="filter-pill ${state.overviewGroup === "__PINNED__" ? "active" : ""}" data-ov-group="__PINNED__" title="查看已收藏的常用模块">
+          ${icon("star", "ico-xs")}<span>已收藏</span><span class="fp-cnt">${pinnedFeats.length}</span>
+        </button>
+        ${attentionFeats.length ? `
+          <button class="filter-pill ${state.overviewGroup === "__ATTENTION__" ? "active" : ""}" data-ov-group="__ATTENTION__" title="筛选源码已变更、草稿或尚未精讲的模块">
+            <span>待刷新 / 待精讲</span><span class="fp-cnt">${attentionFeats.length}</span>
+          </button>` : ""}
         ${Object.entries(groupCounts).map(([g, cnt]) => `
           <button class="filter-pill ${state.overviewGroup === g ? "active" : ""}" data-ov-group="${esc(g)}">
             <span>${esc(g)}</span><span class="fp-cnt">${cnt}</span>
           </button>`).join("")}
       </div>`;
 
-    const cardsHtml = visibleFeats.map(f => `
+    const cardsHtml = visibleFeats.length ? visibleFeats.map(f => {
+      const isPin = state.pinned.has(f.key);
+      return `
       <button class="feat-mini" data-open-feat="${esc(f.key)}">
         <div class="feat-mini-top">
           <div>
-            <div class="feat-mini-title">${esc(f.zh_name || f.key)}</div>
+            <div class="feat-mini-title">${isPin ? `<span class="pin-star" style="margin-right:4px">${icon("starFill", "ico-xs")}</span>` : ""}${esc(f.zh_name || f.key)}</div>
             <div class="feat-mini-key">${esc(f.menu_group || "")} · ${esc(f.key)}</div>
           </div>
-          ${!f.has_narrative
-            ? '<span class="tag tag-amber">待精讲</span>'
-            : `<span class="feat-mini-arrow">${icon("arrowRight", "ico-sm")}</span>`}
+          ${f.is_stale
+            ? '<span class="tag tag-rose">待刷新</span>'
+            : (f.is_draft
+              ? '<span class="tag tag-cyan">草稿</span>'
+              : (!f.has_narrative
+                ? '<span class="tag tag-amber">待精讲</span>'
+                : `<span class="feat-mini-arrow">${icon("arrowRight", "ico-sm")}</span>`))}
         </div>
         <div class="feat-mini-desc">${esc(f.one_liner || "点击查看该模块的业务主流程、接口调用链与数据库表。")}</div>
         <div class="feat-mini-meta">
@@ -1902,7 +2589,57 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
           ${f.table_count ? `<span class="meta-stat">${icon("database", "ico-xs")} ${f.table_count} 表</span>` : ""}
           ${f.matched_count ? `<span class="meta-stat">${icon("link", "ico-xs")} ${f.matched_count} 全栈链</span>` : ""}
         </div>
-      </button>`).join("");
+      </button>`;
+    }).join("") : `<div class="empty-state"><p>${state.overviewGroup === "__PINNED__" ? "还没有收藏模块，进入任意模块点击「收藏模块」即可置顶到这里。" : "当前筛选条件下没有匹配模块。"}</p></div>`;
+
+    const featDepsSvg = renderFeatureDepsSVG(feats);
+    const featDepsCid = nextSvgUid("fdep-");
+    const featDepsCardHtml = featDepsSvg ? `
+      <section class="card diagram-card" id="featureDepsCard" data-diagram-card="${featDepsCid}">
+        <div class="card-head">
+          <h2>${icon("gitBranch")}跨模块依赖关系图（点击节点直接进入模块）</h2>
+          <div class="diagram-tools">
+            ${svgZoomControlsHtml(featDepsCid, "feature-dependencies")}
+          </div>
+        </div>
+        <div class="diagram-stage" id="${featDepsCid}-stage" data-zoom="1">${featDepsSvg}</div>
+      </section>` : "";
+
+    const layerDepsSvg = renderLayerDepsSVG(DATA.layers || []);
+    const layerDepsCid = nextSvgUid("ldep-");
+    const layerDepsCardHtml = layerDepsSvg ? `
+      <section class="card diagram-card" id="layerDepsCard" data-diagram-card="${layerDepsCid}">
+        <div class="card-head">
+          <h2>${icon("layers")}架构分层依赖图</h2>
+          <div class="diagram-tools">
+            ${svgZoomControlsHtml(layerDepsCid, "layer-dependencies")}
+          </div>
+        </div>
+        <div class="diagram-stage" id="${layerDepsCid}-stage" data-zoom="1">${layerDepsSvg}</div>
+      </section>` : "";
+
+    const diff = DATA.diff_summary;
+    let diffBannerHtml = "";
+    if (diff && diff.has_changes) {
+      const ch = diff.changes || {};
+      const hsD = (diff.health_score && diff.health_score.delta) || 0;
+      const hsSign = hsD > 0 ? `+${hsD}` : String(hsD);
+      const parts = [];
+      if (hsD !== 0) parts.push(`健康分 ${hsSign}`);
+      [["features", "模块"], ["endpoints", "接口"], ["jobs", "任务"], ["graphql", "GraphQL"], ["tables", "库表"], ["smells", "架构异味"]].forEach(([k, lbl]) => {
+        const b = ch[k];
+        if (b && ((b.added && b.added.length) || (b.removed && b.removed.length))) {
+          parts.push(`${lbl} +${(b.added || []).length}/-${(b.removed || []).length}`);
+        }
+      });
+      if (parts.length) {
+        diffBannerHtml = `
+          <div class="diff-banner" id="diffSummaryBanner" role="status">
+            <strong>${icon("gitBranch", "ico-sm")}较上次快照变化</strong>
+            <span>${parts.map(p => `<span class="tag tag-blue" style="margin-right:4px">${esc(p)}</span>`).join("")}</span>
+          </div>`;
+      }
+    }
 
     const layerRows = (DATA.layers || []).map(l => `
       <tr>
@@ -1927,14 +2664,22 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
             <h1>${esc(ov.title || DATA.title || "项目代码图谱与业务调用链")}</h1>
           </div>
           <div class="hero-meta">
+            ${renderHealthGaugeSVG(hs)}
             <span class="tag tag-blue">${DATA.mode === "fullstack" ? "前后端全栈联动" : "单仓库视图"}</span>
+            ${(DATA.stale_features || []).length ? `<span class="tag tag-amber">${icon("alert", "ico-xs")}代码已变更 · ${DATA.stale_features.length} 个待刷新</span>` : ""}
+            ${(DATA.draft_features || []).length ? `<span class="tag tag-cyan">${DATA.draft_features.length} 个草稿待润色</span>` : ""}
             ${DATA.git_label ? `<span class="tag tag-gray tag-mono">${esc(cleanTicks(DATA.git_label))}</span>` : ""}
             <span class="tag tag-gray">${esc(DATA.generated_at)}</span>
           </div>
         </div>
         <p class="hero-summary">${esc(ov.summary || "本图谱通过本地语法树解析与调用链剪枝自动构建，支持按业务模块浏览前后端调用链路、核心业务规则、状态流转和数据库表读写。")}</p>
         ${ov.tech_stack ? `<div class="tech-strip">${ov.tech_stack.map(t => `<span class="tech-chip">${esc(t)}</span>`).join("")}</div>` : ""}
+        <div class="hero-actions">
+          <button type="button" id="exportOverviewMdBtn" class="mini-btn">${icon("download", "ico-xs")}<span>导出总览 MD</span></button>
+        </div>
       </section>
+
+      ${diffBannerHtml}
 
       <section class="metrics-grid" aria-label="项目规模统计">
         <div class="metric-card">
@@ -1967,6 +2712,9 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
         <div class="feature-cards">${cardsHtml}</div>
       </section>
 
+      ${featDepsCardHtml}
+      ${layerDepsCardHtml}
+
       <section class="card">
         <div class="card-head">
           <h2>${icon("layers")}系统架构分层一览</h2>
@@ -1982,6 +2730,73 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
 
       ${findingsHtml ? `<section class="card"><div class="card-head"><h2>${icon("sparkles")}架构体检与值得注意的发现</h2></div><ul class="rule-list">${findingsHtml}</ul></section>` : ""}
     `;
+  }
+
+  function featureToMarkdown(f) {
+    const nar = f.narrative || {};
+    const out = [
+      `# ${f.zh_name || f.key} (${f.key})`,
+      "",
+      `> 所属板块：${f.menu_group || "业务模块"} · 入口数：${f.entry_count || 0} · 涉及文件：${f.file_count || 0}`,
+      "",
+      `**一句话定位：** ${f.one_liner || ""}`,
+      "",
+    ];
+    if ((nar.tldr || []).length) {
+      out.push("## 30 秒看懂", "");
+      nar.tldr.forEach(t => {
+        if (t && typeof t === "object") out.push(`- **${t.k || "要点"}：** ${t.v || ""}`);
+        else out.push(`- ${t}`);
+      });
+      out.push("");
+    }
+    if (nar.example) out.push("## 举个例子", "", nar.example, "");
+    const flowNodes = nar.flow || [];
+    if (flowNodes.length) {
+      out.push("## 业务流程", "");
+      const walk = (nodes, indent) => {
+        nodes.forEach(n => {
+          if (n.kind === "loop") {
+            out.push(`${indent}- 【重复】**${n.title || "重复步骤"}**${n.desc ? "：" + n.desc : ""}`);
+            walk(n.steps || [], indent + "  ");
+          } else if (n.kind === "decision") {
+            out.push(`${indent}- 【判断】**${n.question || n.title || ""}**`);
+            if (n.yes) out.push(`${indent}  - ${n.yes_label || "是"} → ${n.yes}`);
+            if (n.no) out.push(`${indent}  - ${n.no_label || "否"} → ${n.no}`);
+          } else {
+            out.push(`${indent}- **${n.title || ""}**：${n.desc || ""}`);
+          }
+        });
+      };
+      walk(flowNodes, "");
+      out.push("");
+    }
+    const rulesList = (nar.rules && nar.rules.length) ? nar.rules : (nar.business_rules || []);
+    if (rulesList.length) {
+      out.push("## 关键规则", "");
+      rulesList.forEach(r => out.push(typeof r === "string" ? `- ${r}` : `- **${r.title || ""}**：${r.desc || ""}`));
+      out.push("");
+    }
+    const pitfallsList = nar.pitfalls || [];
+    if (pitfallsList.length) {
+      out.push("## 容易踩的坑", "");
+      pitfallsList.forEach(p => out.push(typeof p === "string" ? `- ${p}` : `- **${p.title || ""}**：${p.desc || ""}`));
+      out.push("");
+    }
+    const tbls = (nar.tables && nar.tables.length)
+      ? nar.tables
+      : Object.entries(f.tables || {}).map(([name, ops]) => ({ name, ops: ops.join("/"), desc: "" }));
+    if (tbls.length) {
+      out.push("## 数据库表", "", "| 表名 | 读/写 | 说明 |", "|---|---|---|");
+      tbls.forEach(t => out.push(`| \`${t.name}\` | \`${t.ops || "R/W"}\` | ${t.desc || "-"} |`));
+      out.push("");
+    }
+    if ((f.be_apis || []).length) {
+      out.push("## 后端接口", "");
+      f.be_apis.forEach(ep => out.push(`- \`${ep.method || "API"} ${ep.full_path || ep.path || ""}\` (\`${ep.file || ""}:${ep.line || ""}\`)`));
+      out.push("");
+    }
+    return out.join("\n").trimEnd() + "\n";
   }
 
   function renderFeature(key) {
@@ -2058,8 +2873,9 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       }
     } else if (state.tab === "rules") {
       const statesList = (sm.states && sm.states.length) ? sm.states : (f.statuses || []).map(s => ({ code: s, desc: "状态值" }));
-      const rulesBlock = rulesV2.length
-        ? `<section class="card"><div class="card-head"><h2>${icon("scale")}关键规则</h2><span class="tag tag-blue">${rulesV2.length} 条</span></div>${ruleCards(rulesV2, false)}</section>
+      const hasV2RulesOrPitfalls = rulesV2.length > 0 || pitfalls.some(p => p && typeof p === "object");
+      const rulesBlock = hasV2RulesOrPitfalls
+        ? `${(rulesV2.length || rules.length) ? `<section class="card"><div class="card-head"><h2>${icon("scale")}关键规则</h2><span class="tag tag-blue">${(rulesV2.length ? rulesV2 : rules).length} 条</span></div>${ruleCards(rulesV2.length ? rulesV2 : rules, false)}</section>` : ""}
            ${pitfalls.length ? `<section class="card"><div class="card-head"><h2>${icon("alert")}容易踩的坑</h2><span class="tag tag-amber">${pitfalls.length} 条</span></div>${ruleCards(pitfalls, true)}</section>` : ""}`
         : `<div class="grid-2">
           <section class="card">
@@ -2085,7 +2901,15 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     } else if (state.tab === "chains") {
       const matched = f.fullstack_links || [];
       const beApis = f.be_apis || [];
+      const beJobs = f.be_jobs || [];
+      const beGql = f.be_graphql || [];
       const fePages = f.fe_pages || [];
+      const totalChains = matched.length + beApis.length + beJobs.length + beGql.length + fePages.length;
+      const chainsToolbarHtml = totalChains ? `
+        <div class="tree-controls">
+          <button type="button" id="toggleAllEndpoints" class="mini-btn">${icon("chevronDown", "ico-xs")}<span>展开全部</span></button>
+          <span style="color:var(--text-3)">共 ${totalChains} 个入口调用卡片</span>
+        </div>` : "";
 
       const fullstackHtml = matched.length ? `
         <section class="card">
@@ -2137,6 +2961,42 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
             </div>`).join("")}
         </section>` : "";
 
+      const jobsHtml = beJobs.length ? `
+        <section class="card" id="jobsChainsCard">
+          <div class="card-head"><h2>${icon("zap")}后台异步 / 定时任务</h2><span class="tag tag-purple">${beJobs.length} 个</span></div>
+          ${beJobs.map((job, idx) => `
+            <div class="endpoint-card ${(!matched.length && !beApis.length && idx < 2) ? "open" : ""}">
+              <button class="endpoint-head" type="button">
+                <span class="method-badge m-${esc((job.method || "JOB").toUpperCase())}">${esc(job.method || "JOB")}</span>
+                <code><strong>${esc(job.full_path || job.path || job.handler)}</strong></code>
+                ${job.summary ? `<span style="color:var(--text-2);font-size:12.5px">${esc(job.summary)}</span>` : ""}
+                <span style="margin-left:auto">${codeChip(job.file, job.line, job.handler, "be")}</span>
+                <span class="ep-chev">${icon("chevronDown", "ico-sm")}</span>
+              </button>
+              <div class="endpoint-body">
+                <div class="ast-tree">${job.tree ? renderAstTreeNode(job.tree, "be") : '<span style="color:var(--text-3)">无更深层静态调用节点</span>'}</div>
+              </div>
+            </div>`).join("")}
+        </section>` : "";
+
+      const gqlHtml = beGql.length ? `
+        <section class="card" id="graphqlChainsCard">
+          <div class="card-head"><h2>${icon("code")}GraphQL 查询 / 变更入口</h2><span class="tag tag-cyan">${beGql.length} 个</span></div>
+          ${beGql.map((gql, idx) => `
+            <div class="endpoint-card ${(!matched.length && !beApis.length && idx < 2) ? "open" : ""}">
+              <button class="endpoint-head" type="button">
+                <span class="method-badge m-${esc((gql.method || "GQL").toUpperCase())}">${esc(gql.method || "GQL")}</span>
+                <code><strong>${esc(gql.full_path || gql.path || gql.handler)}</strong></code>
+                ${gql.summary ? `<span style="color:var(--text-2);font-size:12.5px">${esc(gql.summary)}</span>` : ""}
+                <span style="margin-left:auto">${codeChip(gql.file, gql.line, gql.handler, "be")}</span>
+                <span class="ep-chev">${icon("chevronDown", "ico-sm")}</span>
+              </button>
+              <div class="endpoint-body">
+                <div class="ast-tree">${gql.tree ? renderAstTreeNode(gql.tree, "be") : '<span style="color:var(--text-3)">无更深层静态调用节点</span>'}</div>
+              </div>
+            </div>`).join("")}
+        </section>` : "";
+
       const pagesHtml = fePages.length ? `
         <section class="card">
           <div class="card-head"><h2>${icon("monitor")}前端页面入口</h2><span class="tag tag-purple">${fePages.length} 个</span></div>
@@ -2157,7 +3017,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
             </div>`).join("")}
         </section>` : "";
 
-      bodyHtml = fullstackHtml + apisHtml + pagesHtml;
+      bodyHtml = chainsToolbarHtml + fullstackHtml + apisHtml + jobsHtml + gqlHtml + pagesHtml;
     } else if (state.tab === "tables") {
       const extList = (nar.external_deps && nar.external_deps.length) ? nar.external_deps : (f.external_services || []);
       bodyHtml = `
@@ -2195,6 +3055,8 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     }
 
     if (GLOSS) GLOSS.seen = new Set(); // hero is built after the body; let it mark terms again
+    const isPinned = state.pinned.has(f.key);
+    const chainsTabCount = (f.be_apis || []).length + (f.be_jobs || []).length + (f.be_graphql || []).length + (f.fe_pages || []).length;
     return `
       <nav class="breadcrumb" aria-label="当前位置">
         <button class="crumb-btn" data-nav="overview">${icon("compass", "ico-xs")}<span>系统总览</span></button>
@@ -2211,6 +3073,8 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
             <span class="tag tag-gray tag-mono">${esc(f.key)}</span>
           </div>
           <div class="hero-meta">
+            ${f.is_stale ? `<span class="tag tag-amber">${icon("alert", "ico-xs")}代码已变更·待刷新</span>` : ""}
+            ${f.is_draft ? `<span class="tag tag-cyan">草稿·待润色</span>` : ""}
             ${f.menu_group ? `<span class="tag tag-purple">${esc(f.menu_group)}</span>` : ""}
             ${nar.roles ? `<span class="tag tag-green">${icon("user", "ico-xs")}${esc(nar.roles)}</span>` : ""}
           </div>
@@ -2225,36 +3089,108 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
             <div class="story-callout-label">${icon("book", "ico-sm")}<span>大白话业务故事</span></div>
             <p>${esc(nar.story)}</p>
           </div>`) : ""}
+        <div class="hero-actions">
+          <button type="button" id="pinFeatBtn" class="mini-btn pin-btn ${isPinned ? "pinned" : ""}" data-pin-feat="${esc(f.key)}" aria-pressed="${isPinned}">${icon(isPinned ? "starFill" : "star", "ico-xs")}<span>${isPinned ? "已收藏" : "收藏模块"}</span></button>
+          <button type="button" id="copyLinkBtn" class="mini-btn">${icon("link", "ico-xs")}<span>复制链接</span></button>
+          <button type="button" id="exportFeatMdBtn" class="mini-btn" data-feat-key="${esc(f.key)}">${icon("download", "ico-xs")}<span>导出 Markdown</span></button>
+        </div>
       </section>
 
       <div class="tabs-bar" role="tablist" aria-label="模块详情视图">
         <button class="tab-btn ${state.tab === "flow" ? "active" : ""}" role="tab" aria-selected="${state.tab === "flow"}" data-tab="flow">${icon("workflow", "ico-sm")}<span>${hasFlow ? "业务流程" : "主流程与时序"}</span><span class="tab-cnt">${hasFlow ? countFlowSteps(flow) : steps.length}</span></button>
         <button class="tab-btn ${state.tab === "rules" ? "active" : ""}" role="tab" aria-selected="${state.tab === "rules"}" data-tab="rules">${icon("scale", "ico-sm")}<span>规则与状态机</span><span class="tab-cnt">${rulesV2.length || rules.length}</span></button>
-        <button class="tab-btn ${state.tab === "chains" ? "active" : ""}" role="tab" aria-selected="${state.tab === "chains"}" data-tab="chains">${icon("gitBranch", "ico-sm")}<span>真实调用树</span><span class="tab-cnt">${(f.be_apis || []).length + (f.fe_pages || []).length}</span></button>
+        <button class="tab-btn ${state.tab === "chains" ? "active" : ""}" role="tab" aria-selected="${state.tab === "chains"}" data-tab="chains">${icon("gitBranch", "ico-sm")}<span>真实调用树</span><span class="tab-cnt">${chainsTabCount}</span></button>
         <button class="tab-btn ${state.tab === "tables" ? "active" : ""}" role="tab" aria-selected="${state.tab === "tables"}" data-tab="tables">${icon("database", "ico-sm")}<span>库表与依赖</span><span class="tab-cnt">${tables.length}</span></button>
         <button class="tab-btn ${state.tab === "files" ? "active" : ""}" role="tab" aria-selected="${state.tab === "files"}" data-tab="files">${icon("folder", "ico-sm")}<span>全部源码</span><span class="tab-cnt">${(f.fe_files || []).length + (f.be_files || []).length}</span></button>
       </div>
-      ${bodyHtml}
+      <div id="featureTabPanel" role="tabpanel">${bodyHtml}</div>
     `;
+  }
+
+  function filteredFullstackLinks() {
+    const q = state.fsQuery.trim().toLowerCase();
+    if (state.fsSubTab === "unmatched_fe") {
+      return (DATA.unmatched_fe_calls || []).filter(x => {
+        if (state.fsMethodFilter !== "ALL" && (x.method || "").toUpperCase() !== state.fsMethodFilter) return false;
+        if (!q) return true;
+        return `${x.url || ""} ${x.file || ""} ${x.handler || ""} ${x.feature || ""}`.toLowerCase().includes(q);
+      });
+    }
+    if (state.fsSubTab === "unmatched_be") {
+      return (DATA.unmatched_be_apis || []).filter(x => {
+        if (state.fsMethodFilter !== "ALL" && (x.method || "").toUpperCase() !== state.fsMethodFilter) return false;
+        if (!q) return true;
+        return `${x.path || ""} ${x.file || ""} ${x.handler || ""} ${x.feature || ""}`.toLowerCase().includes(q);
+      });
+    }
+    const allLinks = DATA.matched_links || [];
+    return allLinks.filter(lk => {
+      if (state.fsMethodFilter !== "ALL" && (lk.method || "").toUpperCase() !== state.fsMethodFilter) return false;
+      if (!q) return true;
+      return `${lk.be_path} ${lk.fe_url} ${lk.fe_file} ${lk.be_file} ${lk.be_handler} ${lk.fe_handler || ""} ${Object.keys(lk.tables || {}).join(" ")}`.toLowerCase().includes(q);
+    });
+  }
+
+  function renderFullstackRows(items) {
+    if (!items.length) {
+      return `<tr><td colspan="5" style="text-align:center;color:var(--text-3);padding:24px">当前筛选条件下没有记录。</td></tr>`;
+    }
+    if (state.fsSubTab === "unmatched_fe") {
+      return items.map(x => `
+        <tr>
+          <td><span class="method-badge m-${esc((x.method || "ANY").toUpperCase())}">${esc(x.method || "REQ")}</span></td>
+          <td><code>${esc(x.url || "")}</code></td>
+          <td>${codeChip(x.file, x.line, x.handler, "fe")}</td>
+          <td>${x.feature ? `<button class="tag tag-blue" style="cursor:pointer" data-open-feat="${esc(x.feature)}">${esc(x.feature)}</button>` : "-"}</td>
+        </tr>`).join("");
+    }
+    if (state.fsSubTab === "unmatched_be") {
+      return items.map(x => `
+        <tr>
+          <td><span class="method-badge m-${esc((x.method || "ANY").toUpperCase())}">${esc(x.method || "API")}</span></td>
+          <td><code>${esc(x.path || "")}</code></td>
+          <td>${codeChip(x.file, x.line, x.handler, "be")}</td>
+          <td>${x.feature ? `<button class="tag tag-blue" style="cursor:pointer" data-open-feat="${esc(x.feature)}">${esc(x.feature)}</button>` : "-"}</td>
+        </tr>`).join("");
+    }
+    return items.map(lk => `
+      <tr>
+        <td><span class="method-badge m-${esc(lk.method || "ANY")}">${esc(lk.method || "REQ")}</span></td>
+        <td><code>${esc(lk.be_path || lk.fe_url)}</code></td>
+        <td>${codeChip(lk.fe_file, lk.fe_line, lk.fe_handler, "fe")}</td>
+        <td>${codeChip(lk.be_file, lk.be_line, lk.be_handler, "be")}</td>
+        <td>${Object.keys(lk.tables || {}).map(t => `<span class="tag tag-rose tag-mono" style="margin:1px">${esc(t)}</span>`).join("") || "-"}</td>
+      </tr>`).join("");
   }
 
   function renderFullstackTable() {
     const allLinks = DATA.matched_links || [];
-    const q = state.fsQuery.trim().toLowerCase();
-    const links = allLinks.filter(lk => {
-      if (state.fsMethodFilter !== "ALL" && (lk.method || "").toUpperCase() !== state.fsMethodFilter) return false;
-      if (!q) return true;
-      return `${lk.be_path} ${lk.fe_url} ${lk.fe_file} ${lk.be_file} ${lk.be_handler} ${Object.keys(lk.tables || {}).join(" ")}`.toLowerCase().includes(q);
-    });
+    const unmFe = DATA.unmatched_fe_calls || [];
+    const unmBe = DATA.unmatched_be_apis || [];
+    const rows = filteredFullstackLinks();
+    const theadHtml = state.fsSubTab === "matched"
+      ? "<tr><th>方法</th><th>接口路径</th><th>前端调用点</th><th>后端处理入口</th><th>涉及库表</th></tr>"
+      : (state.fsSubTab === "unmatched_fe"
+        ? "<tr><th>方法</th><th>前端请求 URL</th><th>前端源码位置</th><th>归属模块</th></tr>"
+        : "<tr><th>方法</th><th>后端接口路径</th><th>后端源码位置</th><th>归属模块</th></tr>");
 
     return `
       <nav class="breadcrumb"><button class="crumb-btn" data-nav="overview">${icon("compass", "ico-xs")}<span>系统总览</span></button>${icon("chevronRight", "ico-xs")}<span class="crumb-current">前后端全栈接口对照</span></nav>
       <section class="hero">
         <div class="hero-header">
           <div class="hero-title-group"><h1>前后端全栈接口对照总表</h1><span class="tag tag-green">已自动打通 ${allLinks.length} 条</span></div>
+          <div class="hero-meta">
+            ${unmFe.length ? `<span class="tag tag-amber">未匹配前端调用 ${unmFe.length}</span>` : ""}
+            ${unmBe.length ? `<span class="tag tag-purple">未匹配后端接口 ${unmBe.length}</span>` : ""}
+          </div>
         </div>
-        <p class="hero-summary">将前端 axios/fetch URL 模板与后端 API 路由路径参数归一化配对，点击任意芯片可直接跳转到对应 IDE 源码行。</p>
+        <p class="hero-summary">将前端 axios/fetch URL 模板与后端 API 路由路径参数归一化配对，并支持排查未匹配的前端调用或后端接口。</p>
       </section>
+      <div class="tabs-bar" role="tablist" aria-label="全栈路由分类">
+        <button type="button" class="tab-btn ${state.fsSubTab === "matched" ? "active" : ""}" role="tab" aria-selected="${state.fsSubTab === "matched"}" data-fs-subtab="matched">${icon("link", "ico-sm")}<span>已打通链路</span><span class="tab-cnt">${allLinks.length}</span></button>
+        <button type="button" class="tab-btn ${state.fsSubTab === "unmatched_fe" ? "active" : ""}" role="tab" aria-selected="${state.fsSubTab === "unmatched_fe"}" data-fs-subtab="unmatched_fe">${icon("monitor", "ico-sm")}<span>未匹配前端调用</span><span class="tab-cnt">${unmFe.length}</span></button>
+        <button type="button" class="tab-btn ${state.fsSubTab === "unmatched_be" ? "active" : ""}" role="tab" aria-selected="${state.fsSubTab === "unmatched_be"}" data-fs-subtab="unmatched_be">${icon("server", "ico-sm")}<span>未匹配后端接口</span><span class="tab-cnt">${unmBe.length}</span></button>
+      </div>
       <section class="card">
         <div class="card-head">
           <div class="filter-bar">
@@ -2266,26 +3202,32 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>方法</th><th>接口路径</th><th>前端调用点</th><th>后端处理入口</th><th>涉及库表</th></tr></thead>
-            <tbody>
-              ${links.map(lk => `
-                <tr>
-                  <td><span class="method-badge m-${esc(lk.method || "ANY")}">${esc(lk.method || "REQ")}</span></td>
-                  <td><code>${esc(lk.be_path || lk.fe_url)}</code></td>
-                  <td>${codeChip(lk.fe_file, lk.fe_line, lk.fe_handler, "fe")}</td>
-                  <td>${codeChip(lk.be_file, lk.be_line, lk.be_handler, "be")}</td>
-                  <td>${Object.keys(lk.tables || {}).map(t => `<span class="tag tag-rose tag-mono" style="margin:1px">${esc(t)}</span>`).join("") || "-"}</td>
-                </tr>`).join("")}
-            </tbody>
+            <thead>${theadHtml}</thead>
+            <tbody id="fsTableBody">${renderFullstackRows(rows)}</tbody>
           </table>
         </div>
       </section>`;
   }
 
-  function renderTablesCatalog() {
+  function filteredTables() {
     const all = DATA.all_tables || [];
     const q = state.tableFilter.trim().toLowerCase();
-    const tbls = q ? all.filter(t => `${t.name} ${t.desc} ${(t.features || []).join(" ")}`.toLowerCase().includes(q)) : all;
+    return q ? all.filter(t => `${t.name} ${t.desc} ${(t.features || []).join(" ")}`.toLowerCase().includes(q)) : all;
+  }
+
+  function renderTableRows(tbls) {
+    return tbls.map(t => `
+      <tr>
+        <td><code><strong>${esc(t.name)}</strong></code></td>
+        <td>${(t.features || []).map(fk => `<button class="tag tag-blue" style="cursor:pointer;margin:1px" data-open-feat="${esc(fk)}">${esc(fk)}</button>`).join("")}</td>
+        <td><span class="tag ${String(t.ops).includes("W") ? "tag-rose" : "tag-green"} tag-mono">${esc(t.ops)}</span></td>
+        <td style="color:var(--text-2)">${esc(t.desc || "-")}</td>
+      </tr>`).join("");
+  }
+
+  function renderTablesCatalog() {
+    const all = DATA.all_tables || [];
+    const tbls = filteredTables();
 
     return `
       <nav class="breadcrumb"><button class="crumb-btn" data-nav="overview">${icon("compass", "ico-xs")}<span>系统总览</span></button>${icon("chevronRight", "ico-xs")}<span class="crumb-current">数据库表全集</span></nav>
@@ -2297,47 +3239,86 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       </section>
       <section class="card">
         <div class="card-head">
-          <h2>${icon("database")}数据表目录（显示 ${tbls.length} / ${all.length}）</h2>
+          <h2>${icon("database")}数据表目录（显示 <span id="tblCountSpan">${tbls.length}</span> / ${all.length}）</h2>
           <input id="tblFilterInput" class="inline-filter" type="search" value="${esc(state.tableFilter)}" placeholder="按表名、模块或用途关键词筛选..." />
         </div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>表名</th><th>所属业务模块</th><th>读/写</th><th>用途说明</th></tr></thead>
-            <tbody>
-              ${tbls.map(t => `
-                <tr>
-                  <td><code><strong>${esc(t.name)}</strong></code></td>
-                  <td>${(t.features || []).map(fk => `<button class="tag tag-blue" style="cursor:pointer;margin:1px" data-open-feat="${esc(fk)}">${esc(fk)}</button>`).join("")}</td>
-                  <td><span class="tag ${String(t.ops).includes("W") ? "tag-rose" : "tag-green"} tag-mono">${esc(t.ops)}</span></td>
-                  <td style="color:var(--text-2)">${esc(t.desc || "-")}</td>
-                </tr>`).join("")}
-            </tbody>
+            <tbody id="tblTableBody">${renderTableRows(tbls)}</tbody>
           </table>
         </div>
       </section>`;
   }
 
+  function collectTreeMatches(tree, kw, feat, repoHint, seen, out) {
+    if (!tree || out.length >= 40) return;
+    const hay = `${tree.symbol || ""} ${tree.file || ""}`.toLowerCase();
+    if (hay.includes(kw) && tree.file) {
+      const sig = `${repoHint}|${tree.file}|${tree.line || 0}|${tree.symbol || ""}`;
+      if (!seen.has(sig)) {
+        seen.add(sig);
+        out.push({ feat, symbol: tree.symbol || "", file: tree.file, line: tree.line || 0, role: tree.role || "core", repo: repoHint });
+      }
+    }
+    (tree.children || []).forEach(ch => collectTreeMatches(ch, kw, feat, repoHint, seen, out));
+  }
+
   function renderSearch(q) {
     const kw = q.trim().toLowerCase();
-    const hitsFeat = [], hitsApi = [], hitsTable = [];
+    const hitsFeat = [], hitsApi = [], hitsJobGql = [], hitsPage = [], hitsSymbol = [], hitsTable = [];
+    const seenApi = new Set(), seenJG = new Set(), seenSym = new Set();
     (DATA.features || []).forEach(f => {
       const hay = JSON.stringify([f.key, f.zh_name, f.one_liner, f.menu_group, f.narrative]).toLowerCase();
       if (hay.includes(kw)) hitsFeat.push(f);
+      (f.fe_pages || []).forEach(pg => {
+        if (`${pg.path || ""} ${pg.title || ""} ${pg.file || ""} ${pg.menu_code || ""}`.toLowerCase().includes(kw)) {
+          hitsPage.push({ feat: f, pg });
+        }
+        (pg.trees || []).forEach(t => collectTreeMatches(t, kw, f, "fe", seenSym, hitsSymbol));
+      });
       (f.be_apis || []).forEach(ep => {
-        if (`${ep.method} ${ep.full_path} ${ep.handler} ${ep.summary}`.toLowerCase().includes(kw)) hitsApi.push({ feat: f, ep });
+        if (`${ep.method} ${ep.full_path} ${ep.path || ""} ${ep.handler} ${ep.summary} ${ep.file || ""}`.toLowerCase().includes(kw)) {
+          const sig = `${ep.method}|${ep.full_path || ep.path}|${ep.file}|${ep.line}`;
+          if (!seenApi.has(sig)) { seenApi.add(sig); hitsApi.push({ feat: f, ep }); }
+        }
+        collectTreeMatches(ep.tree, kw, f, "be", seenSym, hitsSymbol);
+      });
+      [...(f.be_jobs || []), ...(f.be_graphql || [])].forEach(ent => {
+        const epPath = ent.full_path || ent.path || ent.handler || "";
+        if (`${ent.method || ""} ${epPath} ${ent.handler || ""} ${ent.summary || ""} ${ent.file || ""}`.toLowerCase().includes(kw)) {
+          const sig = `${ent.method}|${epPath}|${ent.file}|${ent.line}`;
+          if (!seenJG.has(sig)) { seenJG.add(sig); hitsJobGql.push({ feat: f, ent }); }
+        }
+        collectTreeMatches(ent.tree, kw, f, "be", seenSym, hitsSymbol);
+      });
+      (f.fullstack_links || []).forEach(lk => {
+        collectTreeMatches(lk.be_tree, kw, f, "be", seenSym, hitsSymbol);
+      });
+      (f.fe_files || []).forEach(fp => {
+        if (fp.toLowerCase().includes(kw) && hitsSymbol.length < 40) {
+          const sig = `fe|${fp}|0|`;
+          if (!seenSym.has(sig)) { seenSym.add(sig); hitsSymbol.push({ feat: f, symbol: "", file: fp, line: 0, role: "frontend", repo: "fe" }); }
+        }
+      });
+      (f.be_files || []).forEach(fp => {
+        if (fp.toLowerCase().includes(kw) && hitsSymbol.length < 40) {
+          const sig = `be|${fp}|0|`;
+          if (!seenSym.has(sig)) { seenSym.add(sig); hitsSymbol.push({ feat: f, symbol: "", file: fp, line: 0, role: "service", repo: "be" }); }
+        }
       });
     });
     (DATA.all_tables || []).forEach(t => {
       if (`${t.name} ${t.desc}`.toLowerCase().includes(kw)) hitsTable.push(t);
     });
 
-    const totalHits = hitsFeat.length + hitsApi.length + hitsTable.length;
+    const totalHits = hitsFeat.length + hitsPage.length + hitsApi.length + hitsJobGql.length + hitsSymbol.length + hitsTable.length;
     if (!totalHits) {
       const suggestions = (DATA.features || []).slice(0, 5).map(f => f.zh_name || f.key);
       return `
         <section class="card empty-state">
           ${icon("search", "ico-lg")}
-          <p>未找到与「<strong>${esc(q)}</strong>」匹配的模块、接口或数据库表，试试以下关键词：</p>
+          <p>未找到与「<strong>${esc(q)}</strong>」匹配的模块、页面、接口、任务、函数或数据库表，试试以下关键词：</p>
           <div class="suggest-chips">
             ${suggestions.map(s => `<button class="filter-pill" data-suggest="${esc(s)}">${esc(s)}</button>`).join("")}
           </div>
@@ -2345,38 +3326,107 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     }
 
     return `
-      <section class="hero">
+      <section class="hero" aria-live="polite">
         <div class="hero-header">
           <div class="hero-title-group"><h1>搜索结果：「${esc(q)}」</h1></div>
           <div class="hero-meta">
             <span class="tag tag-blue">${hitsFeat.length} 个模块</span>
+            ${hitsPage.length ? `<span class="tag tag-purple">${hitsPage.length} 个页面</span>` : ""}
             <span class="tag tag-green">${hitsApi.length} 个接口</span>
+            ${hitsJobGql.length ? `<span class="tag tag-cyan">${hitsJobGql.length} 个任务/GraphQL</span>` : ""}
+            ${hitsSymbol.length ? `<span class="tag tag-amber">${hitsSymbol.length} 处函数/文件</span>` : ""}
             <span class="tag tag-rose">${hitsTable.length} 张表</span>
           </div>
         </div>
       </section>
       ${hitsFeat.length ? `<section class="card"><div class="card-head"><h2>${icon("compass")}匹配业务模块</h2></div><div class="feature-cards">${hitsFeat.map(f => `
         <button class="feat-mini" data-open-feat="${esc(f.key)}">
-          <div class="feat-mini-top"><div><div class="feat-mini-title">${esc(f.zh_name || f.key)}</div><div class="feat-mini-key">${esc(f.key)}</div></div><span class="feat-mini-arrow">${icon("arrowRight", "ico-sm")}</span></div>
-          <div class="feat-mini-desc">${esc(f.one_liner || "")}</div>
+          <div class="feat-mini-top"><div><div class="feat-mini-title">${highlightText(f.zh_name || f.key, q)}</div><div class="feat-mini-key">${highlightText(f.key, q)}</div></div><span class="feat-mini-arrow">${icon("arrowRight", "ico-sm")}</span></div>
+          <div class="feat-mini-desc">${highlightText(f.one_liner || "", q)}</div>
         </button>`).join("")}</div></section>` : ""}
+      ${hitsPage.length ? `<section class="card"><div class="card-head"><h2>${icon("monitor")}匹配前端页面</h2></div><div class="table-wrap"><table><thead><tr><th>模块</th><th>页面标题</th><th>路由路径</th><th>源码文件</th></tr></thead><tbody>
+        ${hitsPage.slice(0, 30).map(({ feat, pg }) => `<tr>
+          <td><button class="tag tag-blue" style="cursor:pointer" data-open-feat="${esc(feat.key)}">${esc(feat.zh_name || feat.key)}</button></td>
+          <td><strong>${highlightText(pg.title || "-", q)}</strong></td>
+          <td><code>${highlightText(pg.path || "", q)}</code></td>
+          <td>${codeChip(pg.file, 1, "", "fe")}</td>
+        </tr>`).join("")}</tbody></table></div></section>` : ""}
       ${hitsApi.length ? `<section class="card"><div class="card-head"><h2>${icon("server")}匹配接口（前 40 条）</h2></div><div class="table-wrap"><table><thead><tr><th>模块</th><th>方法</th><th>路径</th><th>入口代码</th></tr></thead><tbody>
         ${hitsApi.slice(0, 40).map(({ feat, ep }) => `<tr>
           <td><button class="tag tag-blue" style="cursor:pointer" data-open-feat="${esc(feat.key)}">${esc(feat.zh_name || feat.key)}</button></td>
           <td><span class="method-badge m-${esc(ep.method || "ANY")}">${esc(ep.method)}</span></td>
-          <td><code>${esc(ep.full_path || ep.path)}</code></td>
+          <td><code>${highlightText(ep.full_path || ep.path, q)}</code></td>
           <td>${codeChip(ep.file, ep.line, ep.handler, "be")}</td>
         </tr>`).join("")}</tbody></table></div></section>` : ""}
+      ${hitsJobGql.length ? `<section class="card"><div class="card-head"><h2>${icon("zap")}匹配异步任务与 GraphQL</h2></div><div class="table-wrap"><table><thead><tr><th>模块</th><th>类型</th><th>标识 / 名称</th><th>源码位置</th></tr></thead><tbody>
+        ${hitsJobGql.slice(0, 40).map(({ feat, ent }) => `<tr>
+          <td><button class="tag tag-blue" style="cursor:pointer" data-open-feat="${esc(feat.key)}">${esc(feat.zh_name || feat.key)}</button></td>
+          <td><span class="method-badge m-${esc((ent.method || "JOB").toUpperCase())}">${esc(ent.method || "JOB")}</span></td>
+          <td><code>${highlightText(ent.full_path || ent.path || ent.handler || "", q)}</code></td>
+          <td>${codeChip(ent.file, ent.line, ent.handler, "be")}</td>
+        </tr>`).join("")}</tbody></table></div></section>` : ""}
+      ${hitsSymbol.length ? `<section class="card"><div class="card-head"><h2>${icon("code")}匹配函数与源码文件（前 40 条）</h2></div><div class="table-wrap"><table><thead><tr><th>模块</th><th>分层</th><th>源码位置</th></tr></thead><tbody>
+        ${hitsSymbol.slice(0, 40).map(item => `<tr>
+          <td><button class="tag tag-blue" style="cursor:pointer" data-open-feat="${esc(item.feat.key)}">${esc(item.feat.zh_name || item.feat.key)}</button></td>
+          <td><span class="role-badge r-${esc(item.role)}">${esc(ROLE_LABELS[item.role] || item.role)}</span></td>
+          <td>${codeChip(item.file, item.line, item.symbol, item.repo)}</td>
+        </tr>`).join("")}</tbody></table></div></section>` : ""}
       ${hitsTable.length ? `<section class="card"><div class="card-head"><h2>${icon("database")}匹配数据库表</h2></div><div class="table-wrap"><table><thead><tr><th>表名</th><th>所属模块</th><th>用途说明</th></tr></thead><tbody>
-        ${hitsTable.map(t => `<tr><td><code><strong>${esc(t.name)}</strong></code></td><td>${(t.features || []).map(fk => `<button class="tag tag-blue" style="cursor:pointer;margin:1px" data-open-feat="${esc(fk)}">${esc(fk)}</button>`).join("")}</td><td>${esc(t.desc || "")}</td></tr>`).join("")}
+        ${hitsTable.map(t => `<tr><td><code><strong>${highlightText(t.name, q)}</strong></code></td><td>${(t.features || []).map(fk => `<button class="tag tag-blue" style="cursor:pointer;margin:1px" data-open-feat="${esc(fk)}">${esc(fk)}</button>`).join("")}</td><td>${highlightText(t.desc || "", q)}</td></tr>`).join("")}
       </tbody></table></div></section>` : ""}
     `;
+  }
+
+  function bindTableRowEvents(scope) {
+    if (!scope) return;
+    scope.querySelectorAll("[data-open-feat]").forEach(el => {
+      el.addEventListener("click", () => navigate(`feature:${el.dataset.openFeat}`, "flow"));
+    });
+    scope.querySelectorAll(".code-chip").forEach(a => {
+      a.addEventListener("click", e => {
+        if (state.ide === "copy") {
+          e.preventDefault();
+          copyText(a.dataset.copy || "", "已复制源码路径：" + (a.dataset.copy || ""));
+        }
+      });
+    });
+  }
+
+  function applyStageZoom(cid, nextZoom) {
+    const stage = document.getElementById(cid + "-stage");
+    const svg = stage ? stage.querySelector("svg") : null;
+    if (!stage || !svg) return;
+    const z = Math.max(0.5, Math.min(2.5, Math.round(nextZoom * 10) / 10));
+    stage.dataset.zoom = String(z);
+    let baseW = parseFloat(svg.dataset.baseW || svg.getAttribute("width") || "0");
+    if (!baseW) {
+      const vb = (svg.getAttribute("viewBox") || "").trim().split(/\s+/);
+      if (vb.length === 4) baseW = parseFloat(vb[2]) || 600;
+    }
+    if (baseW && !svg.dataset.baseW) svg.dataset.baseW = String(baseW);
+    if (Math.abs(z - 1) < 0.01) {
+      svg.style.width = "";
+      stage.classList.remove("zoom-full");
+    } else if (baseW) {
+      stage.classList.add("zoom-full");
+      svg.style.width = `${Math.round(baseW * z)}px`;
+    }
+    const resetBtn = document.querySelector(`[data-svg-zoom-reset="${cid}"]`);
+    if (resetBtn) resetBtn.textContent = `${Math.round(z * 100)}%`;
   }
 
   function bindDynamicEvents() {
     const main = document.getElementById("mainView");
     main.querySelectorAll("[data-open-feat]").forEach(el => {
       el.addEventListener("click", () => navigate(`feature:${el.dataset.openFeat}`, "flow"));
+      if (el.classList.contains("dep-node")) {
+        el.addEventListener("keydown", e => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            navigate(`feature:${el.dataset.openFeat}`, "flow");
+          }
+        });
+      }
     });
     main.querySelectorAll("[data-nav]").forEach(el => {
       el.addEventListener("click", () => navigate(el.dataset.nav));
@@ -2384,28 +3434,44 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     main.querySelectorAll("[data-ov-group]").forEach(btn => {
       btn.addEventListener("click", () => { state.overviewGroup = btn.dataset.ovGroup; renderAll(); });
     });
+    main.querySelectorAll("[data-fs-subtab]").forEach(btn => {
+      btn.addEventListener("click", () => { state.fsSubTab = btn.dataset.fsSubtab; renderAll(); });
+    });
     main.querySelectorAll("[data-fs-method]").forEach(btn => {
       btn.addEventListener("click", () => { state.fsMethodFilter = btn.dataset.fsMethod; renderAll(); });
     });
     const fsInp = document.getElementById("fsFilterInput");
     if (fsInp) {
-      fsInp.addEventListener("input", e => {
-        state.fsQuery = e.target.value;
-        const pos = e.target.selectionStart;
-        renderAll();
-        const nxt = document.getElementById("fsFilterInput");
-        if (nxt) { nxt.focus(); nxt.setSelectionRange(pos, pos); }
-      });
+      let fsComposing = false;
+      const updateFsRows = () => {
+        state.fsQuery = fsInp.value;
+        const tbody = document.getElementById("fsTableBody");
+        if (tbody) {
+          tbody.innerHTML = renderFullstackRows(filteredFullstackLinks());
+          bindTableRowEvents(tbody);
+        }
+      };
+      fsInp.addEventListener("compositionstart", () => { fsComposing = true; });
+      fsInp.addEventListener("compositionend", () => { fsComposing = false; updateFsRows(); });
+      fsInp.addEventListener("input", () => { if (!fsComposing) updateFsRows(); });
     }
     const tblInp = document.getElementById("tblFilterInput");
     if (tblInp) {
-      tblInp.addEventListener("input", e => {
-        state.tableFilter = e.target.value;
-        const pos = e.target.selectionStart;
-        renderAll();
-        const nxt = document.getElementById("tblFilterInput");
-        if (nxt) { nxt.focus(); nxt.setSelectionRange(pos, pos); }
-      });
+      let tblComposing = false;
+      const updateTblRows = () => {
+        state.tableFilter = tblInp.value;
+        const rows = filteredTables();
+        const tbody = document.getElementById("tblTableBody");
+        const cnt = document.getElementById("tblCountSpan");
+        if (cnt) cnt.textContent = String(rows.length);
+        if (tbody) {
+          tbody.innerHTML = renderTableRows(rows);
+          bindTableRowEvents(tbody);
+        }
+      };
+      tblInp.addEventListener("compositionstart", () => { tblComposing = true; });
+      tblInp.addEventListener("compositionend", () => { tblComposing = false; updateTblRows(); });
+      tblInp.addEventListener("input", () => { if (!tblComposing) updateTblRows(); });
     }
     main.querySelectorAll("[data-suggest]").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -2416,19 +3482,73 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
         renderAll();
       });
     });
-    main.querySelectorAll(".tab-btn").forEach(btn => {
+    main.querySelectorAll(".tab-btn[data-tab]").forEach(btn => {
       btn.addEventListener("click", () => {
         state.tab = btn.dataset.tab;
         syncHash(true);
         renderAll();
       });
     });
+    const toggleAllBtn = document.getElementById("toggleAllEndpoints");
+    const syncToggleAllLabel = () => {
+      if (!toggleAllBtn) return;
+      const cards = [...main.querySelectorAll(".endpoint-card")];
+      const allOpen = cards.length > 0 && cards.every(c => c.classList.contains("open"));
+      toggleAllBtn.innerHTML = `${icon("chevronDown", "ico-xs")}<span>${allOpen ? "折叠全部" : "展开全部"}</span>`;
+    };
+    if (toggleAllBtn) {
+      syncToggleAllLabel();
+      toggleAllBtn.addEventListener("click", () => {
+        const cards = [...main.querySelectorAll(".endpoint-card")];
+        const allOpen = cards.length > 0 && cards.every(c => c.classList.contains("open"));
+        cards.forEach(c => c.classList.toggle("open", !allOpen));
+        syncToggleAllLabel();
+      });
+    }
     main.querySelectorAll(".endpoint-head").forEach(head => {
       head.addEventListener("click", e => {
         if (e.target.closest(".code-chip")) return;
         head.parentElement.classList.toggle("open");
+        syncToggleAllLabel();
       });
     });
+    const pinBtn = document.getElementById("pinFeatBtn");
+    if (pinBtn) {
+      pinBtn.addEventListener("click", () => togglePin(pinBtn.dataset.pinFeat));
+    }
+    const exportOverviewBtn = document.getElementById("exportOverviewMdBtn");
+    if (exportOverviewBtn) {
+      exportOverviewBtn.addEventListener("click", () => {
+        const md = overviewToMarkdown();
+        const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = "CODEMAP_OVERVIEW.md";
+        a.click(); URL.revokeObjectURL(url);
+        showToast("已导出 CODEMAP_OVERVIEW.md");
+      });
+    }
+    const copyLinkBtn = document.getElementById("copyLinkBtn");
+    if (copyLinkBtn) {
+      copyLinkBtn.addEventListener("click", () => {
+        copyText(location.href, "已复制当前模块深链接");
+      });
+    }
+    const exportMdBtn = document.getElementById("exportFeatMdBtn");
+    if (exportMdBtn) {
+      exportMdBtn.addEventListener("click", () => {
+        const fk = exportMdBtn.dataset.featKey;
+        const feat = (DATA.features || []).find(x => x.key === fk);
+        if (!feat) return;
+        const md = featureToMarkdown(feat);
+        const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = `${feat.key}.md`;
+        a.click(); URL.revokeObjectURL(url);
+        showToast(`已导出 ${feat.key}.md`);
+      });
+    }
     main.querySelectorAll("[data-flow-layout]").forEach(btn => {
       btn.addEventListener("click", () => {
         const next = btn.dataset.flowLayout;
@@ -2459,13 +3579,32 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       a.addEventListener("click", e => {
         if (state.ide === "copy") {
           e.preventDefault();
-          navigator.clipboard?.writeText(a.dataset.copy || "");
-          showToast("已复制源码路径：" + (a.dataset.copy || ""));
+          copyText(a.dataset.copy || "", "已复制源码路径：" + (a.dataset.copy || ""));
         }
       });
     });
     const nt = document.getElementById("noiseToggle");
     if (nt) nt.addEventListener("change", () => { state.hideNoise = nt.checked; renderAll(); });
+
+    main.querySelectorAll("[data-svg-zoom-in]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const cid = btn.dataset.svgZoomIn;
+        const stg = document.getElementById(cid + "-stage");
+        const cur = parseFloat((stg && stg.dataset.zoom) || "1") || 1;
+        applyStageZoom(cid, cur + 0.2);
+      });
+    });
+    main.querySelectorAll("[data-svg-zoom-out]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const cid = btn.dataset.svgZoomOut;
+        const stg = document.getElementById(cid + "-stage");
+        const cur = parseFloat((stg && stg.dataset.zoom) || "1") || 1;
+        applyStageZoom(cid, cur - 0.2);
+      });
+    });
+    main.querySelectorAll("[data-svg-zoom-reset]").forEach(btn => {
+      btn.addEventListener("click", () => applyStageZoom(btn.dataset.svgZoomReset, 1));
+    });
 
     main.querySelectorAll("[data-toggle-zoom]").forEach(btn => {
       const cid = btn.dataset.toggleZoom;
@@ -2500,8 +3639,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       btn.addEventListener("click", () => {
         const srcEl = document.getElementById(btn.dataset.copyMermaid + "-src");
         if (srcEl) {
-          navigator.clipboard?.writeText(srcEl.textContent || "");
-          showToast("已复制 Mermaid 源码到剪贴板");
+          copyText(srcEl.textContent || "", "已复制 Mermaid 源码到剪贴板");
         }
       });
     });
@@ -2535,10 +3673,193 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     bindDynamicEvents();
   }
 
-  /* Global Controls & Keyboard Shortcuts */
+  /* Command Palette (#73) */
+  const cmdPalette = document.getElementById("cmdPalette");
+  const cmdPaletteBtn = document.getElementById("cmdPaletteBtn");
+  const cmdPaletteInput = document.getElementById("cmdPaletteInput");
+  const cmdPaletteClose = document.getElementById("cmdPaletteClose");
+  const cmdPaletteList = document.getElementById("cmdPaletteList");
+  const cmdPaletteCount = document.getElementById("cmdPaletteCount");
+  let paletteItems = [];
+  let paletteFiltered = [];
+  let paletteIdx = 0;
+
+  function buildPaletteItems() {
+    const items = [
+      { kind: "视图", badge: "tag-blue", title: "系统总览与分层", sub: "全局指标、架构健康分与模块导航", hay: "overview 总览 分层", action: () => navigate("overview") },
+      { kind: "视图", badge: "tag-rose", title: "数据库表全集", sub: `共 ${(DATA.all_tables || []).length} 张表`, hay: "tables 数据库 表", action: () => navigate("tables") },
+    ];
+    if (DATA.mode === "fullstack") {
+      items.push({ kind: "视图", badge: "tag-green", title: "前后端全栈对照", sub: `已打通 ${(DATA.matched_links || []).length} 条链路`, hay: "fullstack 全栈 对照 未匹配", action: () => navigate("fullstack") });
+    }
+    (DATA.features || []).forEach(f => {
+      items.push({
+        kind: "模块", badge: "tag-blue",
+        title: `${f.zh_name || f.key} (${f.key})`,
+        sub: f.one_liner || f.menu_group || "",
+        hay: `${f.key} ${f.zh_name || ""} ${f.menu_group || ""} ${f.one_liner || ""}`,
+        action: () => navigate(`feature:${f.key}`, "flow"),
+      });
+      (f.be_apis || []).forEach(ep => {
+        const p = ep.full_path || ep.path || "";
+        items.push({
+          kind: "接口", badge: "tag-green",
+          title: `${ep.method || "API"} ${p}`,
+          sub: `${f.zh_name || f.key} · ${ep.file || ""}:${ep.line || 0}`,
+          hay: `${ep.method || ""} ${p} ${ep.handler || ""} ${ep.summary || ""} ${f.key}`,
+          action: () => navigate(`feature:${f.key}`, "chains"),
+        });
+      });
+      (f.be_jobs || []).forEach(job => {
+        const p = job.full_path || job.path || job.handler || "";
+        const hPart = job.handler && job.handler !== p ? ` · ${job.handler}` : "";
+        items.push({
+          kind: "任务", badge: "tag-purple",
+          title: `${job.method || "JOB"} ${p}`,
+          sub: `${f.zh_name || f.key}${hPart} · ${job.file || ""}:${job.line || 0}`,
+          hay: `job cron ${job.method || ""} ${p} ${job.handler || ""} ${f.key}`,
+          action: () => navigate(`feature:${f.key}`, "chains"),
+        });
+      });
+      (f.be_graphql || []).forEach(gql => {
+        const p = gql.full_path || gql.path || gql.handler || "";
+        items.push({
+          kind: "GraphQL", badge: "tag-cyan",
+          title: `${gql.method || "GQL"} ${p}`,
+          sub: `${f.zh_name || f.key} · ${gql.file || ""}:${gql.line || 0}`,
+          hay: `graphql ${gql.method || ""} ${p} ${gql.handler || ""} ${f.key}`,
+          action: () => navigate(`feature:${f.key}`, "chains"),
+        });
+      });
+      (f.fe_pages || []).forEach(pg => {
+        items.push({
+          kind: "页面", badge: "tag-purple",
+          title: `${pg.title || pg.path} (${pg.path || ""})`,
+          sub: `${f.zh_name || f.key} · ${pg.file || ""}`,
+          hay: `page ${pg.title || ""} ${pg.path || ""} ${pg.file || ""} ${f.key}`,
+          action: () => navigate(`feature:${f.key}`, "chains"),
+        });
+      });
+    });
+    (DATA.all_tables || []).forEach(t => {
+      items.push({
+        kind: "库表", badge: "tag-rose",
+        title: t.name,
+        sub: `${t.ops || "R/W"} · ${(t.features || []).join(", ")} ${t.desc ? "· " + t.desc : ""}`,
+        hay: `table ${t.name} ${t.desc || ""} ${(t.features || []).join(" ")}`,
+        action: () => { state.tableFilter = t.name; navigate("tables"); },
+      });
+    });
+    return items;
+  }
+
+  function isPaletteOpen() {
+    return Boolean(cmdPalette && !cmdPalette.hidden);
+  }
+  function renderPaletteList() {
+    if (!cmdPaletteList) return;
+    const rawQ = (cmdPaletteInput && cmdPaletteInput.value || "").trim();
+    const q = rawQ.toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    paletteFiltered = tokens.length
+      ? paletteItems.filter(it => {
+          const hay = it.hay.toLowerCase();
+          return tokens.every(tok => hay.includes(tok));
+        })
+      : paletteItems;
+    const shown = paletteFiltered.slice(0, 30);
+    if (paletteIdx >= shown.length) paletteIdx = 0;
+    if (cmdPaletteCount) cmdPaletteCount.textContent = `${shown.length} / ${paletteFiltered.length} 项`;
+    if (!shown.length) {
+      cmdPaletteList.innerHTML = `<div class="empty-state" style="padding:24px 12px"><p>没有匹配「${esc(rawQ)}」的条目</p></div>`;
+      return;
+    }
+    cmdPaletteList.innerHTML = shown.map((it, idx) => `
+      <button type="button" class="cmd-item ${idx === paletteIdx ? "active" : ""}" role="option" aria-selected="${idx === paletteIdx}" data-cmd-idx="${idx}">
+        <span class="tag ${it.badge}">${esc(it.kind)}</span>
+        <div class="cmd-item-main">
+          <div class="cmd-item-title">${highlightText(it.title, rawQ)}</div>
+          ${it.sub ? `<div class="cmd-item-sub">${highlightText(it.sub, rawQ)}</div>` : ""}
+        </div>
+      </button>`).join("");
+    cmdPaletteList.querySelectorAll("[data-cmd-idx]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.cmdIdx);
+        const target = paletteFiltered[idx];
+        closePalette();
+        if (target) target.action();
+      });
+    });
+  }
+  function openPalette() {
+    if (!cmdPalette) return;
+    if (isHelpOpen()) closeHelpModal();
+    paletteItems = buildPaletteItems();
+    paletteIdx = 0;
+    cmdPalette.hidden = false;
+    if (cmdPaletteInput) {
+      cmdPaletteInput.value = "";
+      renderPaletteList();
+      cmdPaletteInput.focus();
+    }
+  }
+  function closePalette() {
+    if (!cmdPalette || cmdPalette.hidden) return;
+    cmdPalette.hidden = true;
+  }
+
+  /* Compact reading density (#79) */
+  function applyDensity() {
+    const isCompact = state.density === "compact";
+    document.body.classList.toggle("compact", isCompact);
+    const btn = document.getElementById("densityBtn");
+    if (btn) {
+      btn.innerHTML = `${icon("sliders", "ico-sm")}<span class="btn-label">${isCompact ? "舒适" : "紧凑"}</span>`;
+      btn.setAttribute("aria-pressed", isCompact ? "true" : "false");
+    }
+  }
+
+  /* Global Controls, Help Modal, Back-to-Top & Keyboard Shortcuts */
   document.getElementById("brandBtn").addEventListener("click", () => navigate("overview"));
   document.getElementById("menuToggle").addEventListener("click", () => setDrawer(!state.drawerOpen));
   document.getElementById("drawerBackdrop").addEventListener("click", () => setDrawer(false));
+
+  if (cmdPaletteBtn) cmdPaletteBtn.addEventListener("click", () => (isPaletteOpen() ? closePalette() : openPalette()));
+  if (cmdPaletteClose) cmdPaletteClose.addEventListener("click", closePalette);
+  if (cmdPalette) {
+    cmdPalette.addEventListener("click", e => { if (e.target === cmdPalette) closePalette(); });
+  }
+  if (cmdPaletteInput) {
+    cmdPaletteInput.addEventListener("input", () => { paletteIdx = 0; renderPaletteList(); });
+    cmdPaletteInput.addEventListener("keydown", e => {
+      const maxShown = Math.min(30, paletteFiltered.length);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (maxShown > 0) { paletteIdx = (paletteIdx + 1) % maxShown; renderPaletteList(); }
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (maxShown > 0) { paletteIdx = (paletteIdx - 1 + maxShown) % maxShown; renderPaletteList(); }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const target = paletteFiltered[paletteIdx];
+        closePalette();
+        if (target) target.action();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closePalette();
+      }
+    });
+  }
+
+  const densityBtn = document.getElementById("densityBtn");
+  if (densityBtn) {
+    densityBtn.addEventListener("click", () => {
+      state.density = state.density === "compact" ? "comfortable" : "compact";
+      localStorage.setItem("codemap_density", state.density);
+      applyDensity();
+      showToast(state.density === "compact" ? "已切换为紧凑阅读模式" : "已切换为舒适阅读模式");
+    });
+  }
 
   const ideSel = document.getElementById("ideSelect");
   ideSel.value = state.ide;
@@ -2549,6 +3870,50 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     showToast("已切换代码跳转方式：" + e.target.options[e.target.selectedIndex].text);
   });
 
+  const helpModal = document.getElementById("helpModal");
+  const helpBtn = document.getElementById("helpBtn");
+  const helpClose = document.getElementById("helpModalClose");
+  let lastFocusBeforeModal = null;
+  function isHelpOpen() {
+    return Boolean(helpModal && !helpModal.hidden);
+  }
+  function openHelpModal() {
+    if (!helpModal) return;
+    if (isPaletteOpen()) closePalette();
+    lastFocusBeforeModal = document.activeElement;
+    helpModal.hidden = false;
+    if (helpClose) helpClose.focus();
+  }
+  function closeHelpModal() {
+    if (!helpModal || helpModal.hidden) return;
+    helpModal.hidden = true;
+    if (lastFocusBeforeModal && typeof lastFocusBeforeModal.focus === "function") {
+      lastFocusBeforeModal.focus();
+    }
+    lastFocusBeforeModal = null;
+  }
+  if (helpBtn) helpBtn.addEventListener("click", () => (isHelpOpen() ? closeHelpModal() : openHelpModal()));
+  if (helpClose) helpClose.addEventListener("click", closeHelpModal);
+  if (helpModal) {
+    helpModal.addEventListener("click", e => {
+      if (e.target === helpModal) closeHelpModal();
+    });
+  }
+
+  const mainScroll = document.getElementById("mainScroll");
+  const backToTopBtn = document.getElementById("backToTopBtn");
+  if (mainScroll && backToTopBtn) {
+    const syncTopBtn = () => backToTopBtn.classList.toggle("visible", mainScroll.scrollTop > 320);
+    mainScroll.addEventListener("scroll", syncTopBtn, { passive: true });
+    backToTopBtn.addEventListener("click", () => mainScroll.scrollTo({ top: 0, behavior: "smooth" }));
+    syncTopBtn();
+  }
+
+  const printBtn = document.getElementById("printBtn");
+  if (printBtn) {
+    printBtn.addEventListener("click", () => window.print());
+  }
+
   document.getElementById("themeBtn").addEventListener("click", () => {
     state.theme = state.theme === "dark" ? "light" : "dark";
     localStorage.setItem("codemap_theme", state.theme);
@@ -2557,11 +3922,15 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
   });
 
   const searchInput = document.getElementById("searchInput");
-  searchInput.addEventListener("input", e => {
-    state.search = e.target.value;
+  let searchComposing = false;
+  const applySearch = () => {
+    state.search = searchInput.value;
     updateSearchClear();
     renderAll();
-  });
+  };
+  searchInput.addEventListener("compositionstart", () => { searchComposing = true; });
+  searchInput.addEventListener("compositionend", () => { searchComposing = false; applySearch(); });
+  searchInput.addEventListener("input", () => { if (!searchComposing) applySearch(); });
   document.getElementById("searchClear").addEventListener("click", () => {
     state.search = "";
     searchInput.value = "";
@@ -2570,25 +3939,77 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     searchInput.focus();
   });
 
+  function isEditableTarget(el) {
+    if (!el) return false;
+    const tag = (el.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+  }
+
+  function jumpFeature(delta) {
+    const feats = DATA.features || [];
+    if (!feats.length) return;
+    if (state.view.startsWith("feature:")) {
+      const curKey = state.view.slice("feature:".length);
+      const idx = feats.findIndex(f => f.key === curKey);
+      const nextIdx = idx < 0 ? 0 : (idx + delta + feats.length) % feats.length;
+      navigate(`feature:${feats[nextIdx].key}`, state.tab);
+    } else {
+      const target = delta > 0 ? feats[0] : feats[feats.length - 1];
+      navigate(`feature:${target.key}`, "flow");
+    }
+  }
+
+  const TAB_KEYS = ["flow", "rules", "chains", "tables", "files"];
   window.addEventListener("keydown", e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      searchInput.focus();
-      searchInput.select();
-    } else if (e.key === "Escape") {
-      if (state.drawerOpen) setDrawer(false);
-      else if (document.activeElement === searchInput && state.search) {
+      if (isPaletteOpen()) closePalette();
+      else openPalette();
+      return;
+    }
+    if (e.key === "Escape") {
+      if (isPaletteOpen()) { closePalette(); return; }
+      if (isHelpOpen()) { closeHelpModal(); return; }
+      if (state.drawerOpen) { setDrawer(false); return; }
+      if (state.search) {
         state.search = "";
         searchInput.value = "";
         updateSearchClear();
         renderAll();
       }
+      return;
+    }
+    if (isEditableTarget(e.target)) return;
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      searchInput.focus();
+      searchInput.select();
+    } else if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (isHelpOpen()) closeHelpModal();
+      else openHelpModal();
+    } else if ((e.key === "[" && !e.ctrlKey && !e.metaKey && !e.altKey) || (e.altKey && e.key === "ArrowLeft")) {
+      e.preventDefault();
+      jumpFeature(-1);
+    } else if ((e.key === "]" && !e.ctrlKey && !e.metaKey && !e.altKey) || (e.altKey && e.key === "ArrowRight")) {
+      e.preventDefault();
+      jumpFeature(1);
+    } else if (state.view.startsWith("feature:") && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(e.key)) {
+      const nextTab = TAB_KEYS[Number(e.key) - 1];
+      if (nextTab && nextTab !== state.tab) {
+        e.preventDefault();
+        state.tab = nextTab;
+        syncHash(true);
+        renderAll();
+      }
     }
   });
   window.addEventListener("hashchange", () => { readHash(); renderAll(); });
+  window.addEventListener("popstate", () => { readHash(); renderAll(); });
 
   readHash();
   applyTheme();
+  applyDensity();
   updateSearchClear();
   renderAll();
 })();
