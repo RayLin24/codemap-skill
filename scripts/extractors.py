@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 CODE_SUFFIX = re.compile(
-    r"\.(py|pyi|js|jsx|ts|tsx|vue|svelte|go|java|kt|cs|rb|php|rs|swift|scala|c|cc|cpp|h|hpp|sql)$",
+    r"\.(py|pyi|js|jsx|ts|tsx|vue|svelte|go|java|kt|cs|rb|php|rs|swift|scala|c|cc|cpp|h|hpp|sql|graphql|gql|prisma)$",
     re.I,
 )
 
@@ -188,19 +188,36 @@ DRIZZLE_TABLE = re.compile(
 MONGOOSE_MODEL = re.compile(
     r"(?:\bmongoose\.model\s*(?:<[^>]*>)?\s*\(\s*[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`](?:\s*,\s*[^,\)]+\s*,\s*[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`])?|\bcollection\s*:\s*[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`])",
 )
+# Additional multi-language ORM & DDL patterns (Rust/Ruby/PHP/C#/Alembic/SQL DDL)
+RUST_DIESEL_TABLE = re.compile(r"\bdiesel::table!\s*\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\(|\btable!\s*\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\(")
+RUST_SEAORM_TABLE = re.compile(r"#\[sea_orm\s*\([^)]*table_name\s*=\s*\"([a-zA-Z_][a-zA-Z0-9_]*)\"")
+RUBY_TABLE_NAME = re.compile(r"\bself\.table_name\s*=\s*[\"']([a-zA-Z_][a-zA-Z0-9_]*)[\"']")
+PHP_TABLE_NAME = re.compile(r"\bprotected\s+\$table\s*=\s*[\"']([a-zA-Z_][a-zA-Z0-9_]*)[\"']")
+CSHARP_TABLE_ATTR = re.compile(r"(?:\[Table\s*\(\s*\"([a-zA-Z_][a-zA-Z0-9_]*)\"|\.ToTable\s*\(\s*\"([a-zA-Z_][a-zA-Z0-9_]*)\")")
+ALEMBIC_TABLE_OP = re.compile(r"\bop\.(?:create_table|alter_column|add_column|drop_table)\s*\(\s*[\"']([a-zA-Z_][a-zA-Z0-9_]*)[\"']")
+SQL_DDL_RE = re.compile(
+    r"\b(?:CREATE|ALTER)\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"'\[]?([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)?)[`\"'\]]?",
+    re.I,
+)
+PRISMA_SCHEMA_MODEL = re.compile(r"\bmodel\s+([A-Za-z_]\w*)\s*\{([^}]*)\}", re.S)
+PRISMA_SCHEMA_MAP = re.compile(r"@@map\s*\(\s*\"([a-zA-Z_][a-zA-Z0-9_]*)\"\s*\)")
+PY_TORTOISE_TABLE = re.compile(r"class\s+Meta\s*:\s*(?:[^\n]*\n\s+)*?(?:table|table_name)\s*=\s*[\"']([a-zA-Z_][a-zA-Z0-9_]*)[\"']")
+TRPC_CALL = re.compile(
+    r"\btrpc\.([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\.(useQuery|useMutation|query|mutate)\s*\(",
+)
 
 # External service / LLM / HTTP hints
 EXTERNAL_HINT_PATTERNS = [
     ("LLM/大模型", re.compile(r"\b(openai|anthropic|gemini|chat\.completions|llm_client|vlm|dashscope|ollama|deepseek)\b", re.I)),
-    ("外部HTTP接口", re.compile(r"\b(httpx\.|aiohttp\.|requests\.(?:get|post|put)|RestTemplate|WebClient|FeignClient|OkHttpClient)\b")),
+    ("外部HTTP接口", re.compile(r"\b(httpx\.|aiohttp\.|requests\.(?:get|post|put)|RestTemplate|WebClient|FeignClient|OkHttpClient|reqwest::|HttpClient)\b")),
     ("对象存储/文件", re.compile(r"\b(minio|oss2|boto3|s3_client|storage_provider|upload_file)\b", re.I)),
     ("Redis缓存/锁", re.compile(r"\b(redis|get_auth_user|StringRedisTemplate)\b", re.I)),
-    ("消息队列/异步任务", re.compile(r"\b(celery|kafka|rabbitmq|rocketmq|BackgroundTasks|asyncio\.create_task|@Async)\b")),
+    ("消息队列/异步任务", re.compile(r"\b(celery|kafka|rabbitmq|rocketmq|BackgroundTasks|asyncio\.create_task|@Async|bullmq|sidekiq|@Scheduled|@Cron)\b", re.I)),
     ("OCR/ASR语音识别", re.compile(r"\b(ocr_client|asr_provider|whisper|paddleocr)\b", re.I)),
     ("PPT/Excel文档生成", re.compile(r"\b(python-pptx|pptx\.Presentation|openpyxl|pandas\.ExcelWriter|EasyExcel|poi)\b", re.I)),
-    ("gRPC远程调用", re.compile(r"\b(grpc\.|@GrpcService|@GrpcClient|grpcio|ManagedChannel)\b")),
-    ("GraphQL接口", re.compile(r"\b(ApolloClient|GraphQLModule|@Resolver|strawberry\.type|graphene\.)\b")),
-    ("WebSocket/实时推送", re.compile(r"\b(EventSource|SocketIO|socket\.io|WebSocketServer|@WebSocketGateway)\b")),
+    ("gRPC远程调用", re.compile(r"\b(grpc\.|@GrpcService|@GrpcClient|grpcio|ManagedChannel|tonic::)\b")),
+    ("GraphQL接口", re.compile(r"\b(ApolloClient|GraphQLModule|@Resolver|strawberry\.type|graphene\.|async_graphql|HotChocolate)\b")),
+    ("WebSocket/实时推送", re.compile(r"\b(EventSource|SocketIO|socket\.io|WebSocketServer|@WebSocketGateway|SignalR)\b")),
     ("邮件/短信通知", re.compile(r"\b(nodemailer|smtplib|twilio|JavaMailSender|SendGrid|aliyun\.sms)\b", re.I)),
     ("支付网关", re.compile(r"\b(stripe\.|alipay|wechatpay|wxpay|paypal)\b", re.I)),
     ("搜索引擎/文档库", re.compile(r"\b(elasticsearch|opensearch|clickhouse|pymongo|MongoTemplate|mongoose\.)\b", re.I)),
@@ -267,9 +284,20 @@ def extract_sql_tables(text: str, *, strict_sql_context: bool = True, file_path:
     if low_fp.endswith(("config.py", "settings.py", "constants.py")):
         return tables
 
+    # 0. Prisma schema.prisma models (`model Foo { @@map("foos") }`)
+    if low_fp.endswith(".prisma"):
+        for pm in PRISMA_SCHEMA_MODEL.finditer(text):
+            model_name, body = pm.group(1), pm.group(2)
+            mm = PRISMA_SCHEMA_MAP.search(body)
+            raw_tbl = mm.group(1) if mm else re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", model_name).lower()
+            if _is_valid_table(raw_tbl):
+                tables[raw_tbl].add("R")
+                tables[raw_tbl].add("W")
+        return tables
+
     # 1. Explicit ORM / repository table defaults (high precision)
     is_repo_or_model = any(
-        k in low_fp for k in ("repo", "dao", "mapper", "model", "entity", "db/", "database", "sql", "store", "orm")
+        k in low_fp for k in ("repo", "dao", "mapper", "model", "entity", "db/", "database", "sql", "store", "orm", "migration", "alembic")
     )
     if is_repo_or_model or not file_path:
         for m in PY_TABLE_DEFAULT.finditer(text):
@@ -278,12 +306,38 @@ def extract_sql_tables(text: str, *, strict_sql_context: bool = True, file_path:
                 tables[tbl].add("R")
                 tables[tbl].add("W")
 
-    for pat in (PY_ORM_TABLE_ATTR, PY_SA_TABLE, JAVA_TABLE_ANNOT, TYPEORM_ENTITY, GO_GORM_TABLE, DRIZZLE_TABLE):
+    for pat in (
+        PY_ORM_TABLE_ATTR,
+        PY_SA_TABLE,
+        PY_TORTOISE_TABLE,
+        JAVA_TABLE_ANNOT,
+        TYPEORM_ENTITY,
+        GO_GORM_TABLE,
+        DRIZZLE_TABLE,
+        RUST_SEAORM_TABLE,
+        RUBY_TABLE_NAME,
+        PHP_TABLE_NAME,
+        ALEMBIC_TABLE_OP,
+    ):
         for m in pat.finditer(text):
             tbl = m.group(1)
             if _is_valid_table(tbl):
                 tables[tbl].add("R")
                 tables[tbl].add("W")
+
+    for pat in (RUST_DIESEL_TABLE, CSHARP_TABLE_ATTR):
+        for m in pat.finditer(text):
+            tbl = m.group(1) or m.group(2) or ""
+            if _is_valid_table(tbl):
+                tables[tbl].add("R")
+                tables[tbl].add("W")
+
+    # Python SQLModel(table=True) class without explicit __tablename__
+    for sm in re.finditer(r"class\s+([A-Za-z_]\w*)\s*\([^)]*\bSQLModel\b[^)]*\btable\s*=\s*True[^)]*\)\s*:", text):
+        tbl = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", sm.group(1)).lower()
+        if _is_valid_table(tbl):
+            tables[tbl].add("R")
+            tables[tbl].add("W")
 
     for m in PRISMA_CALL.finditer(text):
         tbl = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", m.group(1)).lower()
@@ -301,11 +355,12 @@ def extract_sql_tables(text: str, *, strict_sql_context: bool = True, file_path:
             tables[tbl].add("R")
             tables[tbl].add("W")
 
-    # 2. SQL DML extraction: require authentic SQL clause structure (prevents matching English docstrings or `from x import y`)
+    # 2. SQL DML & DDL extraction: require authentic SQL clause structure (prevents matching English docstrings or `from x import y`)
     if strict_sql_context:
-        # Match actual string literals (Python/JS/TS/Java) rather than raw code or imports
+        # Match actual string literals (Python/JS/TS/Java/Rust/Go/C#/PHP/Ruby) rather than raw code or imports
         str_lits = re.findall(r"(?:\"\"\"|''')([\s\S]{10,3000}?)(?:\"\"\"|''')", text)
         str_lits += re.findall(r"`([^`]{12,3000})`", text)
+        str_lits += re.findall(r'r#+"([\s\S]{12,3000}?)"#+', text)
         str_lits += re.findall(r"(?<!\")\"([^\n\"]{12,500})\"(?!\")", text)
         str_lits += re.findall(r"(?<!')'([^\n']{12,500})'(?!')", text)
         chunks = [
@@ -315,10 +370,14 @@ def extract_sql_tables(text: str, *, strict_sql_context: bool = True, file_path:
                 or re.search(r"\bINSERT\s+(?:IGNORE\s+)?INTO\b", c, re.I)
                 or re.search(r"\bUPDATE\s+[`\"'\[]?[a-zA-Z_][a-zA-Z0-9_]*[`\"'\]]?\s+SET\b", c, re.I)
                 or re.search(r"\bDELETE\s+FROM\b", c, re.I)
+                or re.search(r"\bCREATE\s+TABLE\b", c, re.I)
             )
             # Exclude Python docstrings / prompt prose that happen to say "select ... from ..."
             and not re.search(r"\bfrom\s+[a-zA-Z0-9_.]+\s+import\b", c)
-            and (is_repo_or_model or re.search(r"\b(WHERE|VALUES|SET|LEFT\s+JOIN|INNER\s+JOIN|GROUP\s+BY|ORDER\s+BY|LIMIT|RETURNING)\b", c, re.I))
+            and (
+                is_repo_or_model
+                or re.search(r"\b(WHERE|VALUES|SET|LEFT\s+JOIN|INNER\s+JOIN|GROUP\s+BY|ORDER\s+BY|LIMIT|RETURNING|CREATE\s+TABLE)\b", c, re.I)
+            )
         ]
     else:
         chunks = [text]
@@ -327,6 +386,11 @@ def extract_sql_tables(text: str, *, strict_sql_context: bool = True, file_path:
         cleaned = re.sub(r"--[^\n]*", " ", chunk)
         cleaned = re.sub(r"/\*[\s\S]*?\*/", " ", cleaned)
         cleaned = re.sub(r"\bfrom\s+[a-zA-Z0-9_.]+\s+import\b", " ", cleaned)
+        for m in SQL_DDL_RE.finditer(cleaned):
+            tbl = m.group(1).split(".")[-1]
+            if _is_valid_table(tbl):
+                tables[tbl].add("R")
+                tables[tbl].add("W")
         for m in SQL_WRITE_RE.finditer(cleaned):
             tbl = m.group(1).split(".")[-1]
             if _is_valid_table(tbl):
@@ -783,22 +847,147 @@ def _extract_python_ast_routes(
                 }
             )
 
-    # 2. Extract decorated route handlers
+    # 2. Extract decorated route handlers, async jobs, and GraphQL resolvers
     HTTP_METHODS = {"get", "post", "put", "delete", "patch", "websocket", "route", "api_route"}
     VALID_HTTP = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for dec in node.decorator_list:
-                if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
+                # 2a. Bare decorators: @shared_task, @celery.task, @strawberry.field, @strawberry.mutation
+                if isinstance(dec, ast.Name):
+                    dname = dec.id.lower()
+                    if dname in ("shared_task", "task"):
+                        found_entries.append(
+                            {
+                                "kind": "job",
+                                "method": "JOB",
+                                "path": f"job:{node.name}",
+                                "full_path": f"job:{node.name}",
+                                "handler": node.name,
+                                "summary": "Celery async task",
+                                "tags": [],
+                                "line": dec.lineno,
+                            }
+                        )
+                    continue
+                if isinstance(dec, ast.Attribute):
+                    dattr = dec.attr.lower()
+                    if dattr in ("task", "shared_task"):
+                        found_entries.append(
+                            {
+                                "kind": "job",
+                                "method": "JOB",
+                                "path": f"job:{node.name}",
+                                "full_path": f"job:{node.name}",
+                                "handler": node.name,
+                                "summary": "Async task",
+                                "tags": [],
+                                "line": dec.lineno,
+                            }
+                        )
+                    elif dattr in ("field", "mutation", "subscription") and isinstance(dec.value, ast.Name) and dec.value.id.lower() in ("strawberry", "query", "mutation", "subscription"):
+                        op_type = "MUTATION" if dattr == "mutation" or dec.value.id.lower() == "mutation" else ("SUBSCRIPTION" if dattr == "subscription" else "QUERY")
+                        found_entries.append(
+                            {
+                                "kind": "graphql",
+                                "method": op_type,
+                                "path": f"graphql:{node.name}",
+                                "full_path": f"graphql:{node.name}",
+                                "handler": node.name,
+                                "summary": "GraphQL resolver",
+                                "tags": [],
+                                "line": dec.lineno,
+                            }
+                        )
+                    continue
+                if not isinstance(dec, ast.Call):
+                    continue
+
+                # 2b. Bare call decorators: Litestar @get("/x"), DRF @action(...), Celery @shared_task(...)
+                if isinstance(dec.func, ast.Name):
+                    fn_low = dec.func.id.lower()
+                    if fn_low in HTTP_METHODS:
+                        sub_path = _const_str(dec.args[0]) if dec.args else ""
+                        if sub_path.startswith("/"):
+                            _emit_py_endpoint("", [fn_low.upper()] if fn_low not in ("route", "api_route") else ["ANY"], sub_path, node.name, "", [], dec.lineno)
+                    elif fn_low == "action":
+                        url_path = node.name
+                        explicit_methods = ["GET"]
+                        detail = False
+                        for kw in dec.keywords:
+                            if kw.arg == "url_path":
+                                url_path = _const_str(kw.value) or url_path
+                            elif kw.arg == "methods":
+                                ms = [m.upper() for m in _const_str_list(kw.value) if m.upper() in VALID_HTTP]
+                                if ms:
+                                    explicit_methods = ms
+                            elif kw.arg == "detail" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, bool):
+                                detail = kw.value.value
+                        sub_p = f"/{{id}}/{url_path.lstrip('/')}" if detail else f"/{url_path.lstrip('/')}"
+                        _emit_py_endpoint("", explicit_methods, sub_p, node.name, "DRF action", [], dec.lineno)
+                    elif fn_low in ("shared_task", "task", "scheduled_job"):
+                        job_name = _const_str(dec.args[0]) if dec.args else ""
+                        for kw in dec.keywords:
+                            if kw.arg in ("name", "id") and not job_name:
+                                job_name = _const_str(kw.value)
+                        found_entries.append(
+                            {
+                                "kind": "job",
+                                "method": "JOB",
+                                "path": f"job:{job_name or node.name}",
+                                "full_path": f"job:{job_name or node.name}",
+                                "handler": node.name,
+                                "summary": "Async/scheduled task",
+                                "tags": [],
+                                "line": dec.lineno,
+                            }
+                        )
+                    continue
+
+                if not isinstance(dec.func, ast.Attribute):
                     continue
                 meth = dec.func.attr.lower()
+                obj_name = dec.func.value.id if isinstance(dec.func.value, ast.Name) else ""
+                if meth in ("task", "shared_task", "scheduled_job", "cron", "periodic_task"):
+                    job_name = ""
+                    for kw in dec.keywords:
+                        if kw.arg in ("name", "id", "trigger"):
+                            job_name = _const_str(kw.value) or job_name
+                    found_entries.append(
+                        {
+                            "kind": "job",
+                            "method": "JOB",
+                            "path": f"job:{job_name or node.name}",
+                            "full_path": f"job:{job_name or node.name}",
+                            "handler": node.name,
+                            "summary": "Async/scheduled task",
+                            "tags": [],
+                            "line": dec.lineno,
+                        }
+                    )
+                    continue
+                if meth in ("field", "mutation", "subscription") and obj_name.lower() in ("strawberry", "query", "mutation", "subscription"):
+                    gql_name = _const_str(dec.args[0]) if dec.args else node.name
+                    op_type = "MUTATION" if meth == "mutation" or obj_name.lower() == "mutation" else ("SUBSCRIPTION" if meth == "subscription" else "QUERY")
+                    found_entries.append(
+                        {
+                            "kind": "graphql",
+                            "method": op_type,
+                            "path": f"graphql:{gql_name}",
+                            "full_path": f"graphql:{gql_name}",
+                            "handler": node.name,
+                            "summary": "GraphQL resolver",
+                            "tags": [],
+                            "line": dec.lineno,
+                        }
+                    )
+                    continue
                 if meth not in HTTP_METHODS:
                     continue
-                obj_name = dec.func.value.id if isinstance(dec.func.value, ast.Name) else ""
                 sub_path = _const_str(dec.args[0]) if dec.args else ""
                 summary = ""
                 ep_tags: list[str] = []
-                explicit_methods: list[str] = []
+                explicit_methods = []
                 for kw in dec.keywords:
                     if kw.arg == "path" and not sub_path:
                         sub_path = _const_str(kw.value)
@@ -825,29 +1014,44 @@ def _extract_python_ast_routes(
                     methods = [meth.upper()]
                 _emit_py_endpoint(obj_name, methods, sub_path, node.name, summary, ep_tags, dec.lineno)
 
-        # 3. Imperative router.add_api_route("/x", handler, methods=["POST"]) & app.add_url_rule(...)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            attr = node.func.attr
-            if attr in ("add_api_route", "add_url_rule"):
+        # 3. Imperative router.add_api_route / add_url_rule / DRF router.register / Tornado Application([...])
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute):
+                attr = node.func.attr
                 obj_name = node.func.value.id if isinstance(node.func.value, ast.Name) else ""
-                sub_path = _const_str(node.args[0]) if node.args else ""
-                handler = _expr_handler_name(node.args[1]) if len(node.args) >= 2 else ""
-                explicit_methods = []
-                summary = ""
-                ep_tags = []
-                for kw in node.keywords:
-                    if kw.arg in ("path", "rule") and not sub_path:
-                        sub_path = _const_str(kw.value)
-                    elif kw.arg in ("endpoint", "view_func") and not handler:
-                        handler = _expr_handler_name(kw.value)
-                    elif kw.arg == "methods":
-                        explicit_methods = [m.upper() for m in _const_str_list(kw.value) if m.upper() in VALID_HTTP]
-                    elif kw.arg == "summary":
-                        summary = _const_str(kw.value)
-                    elif kw.arg == "tags":
-                        ep_tags = _const_str_list(kw.value)
-                if sub_path:
-                    _emit_py_endpoint(obj_name, explicit_methods or ["ANY"], sub_path, handler, summary, ep_tags, node.lineno)
+                if attr in ("add_api_route", "add_url_rule"):
+                    sub_path = _const_str(node.args[0]) if node.args else ""
+                    handler = _expr_handler_name(node.args[1]) if len(node.args) >= 2 else ""
+                    explicit_methods = []
+                    summary = ""
+                    ep_tags = []
+                    for kw in node.keywords:
+                        if kw.arg in ("path", "rule") and not sub_path:
+                            sub_path = _const_str(kw.value)
+                        elif kw.arg in ("endpoint", "view_func") and not handler:
+                            handler = _expr_handler_name(kw.value)
+                        elif kw.arg == "methods":
+                            explicit_methods = [m.upper() for m in _const_str_list(kw.value) if m.upper() in VALID_HTTP]
+                        elif kw.arg == "summary":
+                            summary = _const_str(kw.value)
+                        elif kw.arg == "tags":
+                            ep_tags = _const_str_list(kw.value)
+                    if sub_path:
+                        _emit_py_endpoint(obj_name, explicit_methods or ["ANY"], sub_path, handler, summary, ep_tags, node.lineno)
+                elif attr == "register" and len(node.args) >= 2 and ("router" in obj_name.lower() or "route" in obj_name.lower()):
+                    raw_pfx = _const_str(node.args[0]).strip("^$/")
+                    handler = _expr_handler_name(node.args[1])
+                    if raw_pfx and handler:
+                        _emit_py_endpoint(obj_name, ["ANY"], "/" + raw_pfx, handler, "DRF ViewSet", [], node.lineno)
+            # Tornado Application([(r"/items/([0-9]+)", ItemHandler), ...])
+            fn_name = _expr_handler_name(node.func)
+            if fn_name == "Application" and node.args and isinstance(node.args[0], (ast.List, ast.Tuple)):
+                for elt in node.args[0].elts:
+                    if isinstance(elt, ast.Tuple) and len(elt.elts) >= 2:
+                        raw_p = _const_str(elt.elts[0]).lstrip("^").rstrip("$")
+                        handler = _expr_handler_name(elt.elts[1])
+                        if raw_p.startswith("/") and handler:
+                            _emit_py_endpoint("", ["ANY"], raw_p, handler, "Tornado handler", [], elt.lineno)
 
         # 4. Django urlpatterns = [path("orders/<int:id>/", views.order_detail), re_path(...)]
         elif isinstance(node, ast.Assign):
@@ -1307,6 +1511,532 @@ def _enclosing_js_function(text: str, pos: int) -> str:
     return last.group(1) or last.group(2) or ""
 
 
+def _extract_rust_routes(text: str) -> tuple[list[dict[str, Any]], set[str]]:
+    """Extract Rust Axum (.route/.nest), Actix-web & Rocket routes and status enums."""
+    found: list[dict[str, Any]] = []
+    statuses: set[str] = set()
+
+    # Rust status/state enums: `enum OrderStatus { Pending, Paid }`
+    for em in re.finditer(r"\benum\s+(\w*(?:Status|State|Stage|Step|Phase)\w*)\s*\{", text):
+        end = _find_matching(text, em.end() - 1, "{", "}")
+        if end == -1:
+            continue
+        for seg in text[em.end() : end].split(","):
+            vm = re.match(r"^\s*(?:#\[[^\]]*\]\s*)*([A-Z][A-Za-z0-9_]{1,39})\b", seg)
+            if vm:
+                statuses.add(vm.group(1))
+
+    # Track `.nest("/api", ...)` prefixes when routes appear inside the nested expression
+    nest_spans: list[tuple[int, int, str]] = []
+    for nm in re.finditer(r"\.nest\s*\(\s*\"([^\"]+)\"\s*,", text):
+        open_paren = text.find("(", nm.start())
+        close_paren = _find_matching(text, open_paren, "(", ")") if open_paren != -1 else -1
+        if close_paren != -1:
+            nest_spans.append((open_paren, close_paren, nm.group(1)))
+
+    # 1. Axum: `.route("/orders/:id", get(get_order).post(create_order))`
+    for rm in re.finditer(r"\.route\s*\(\s*\"([^\"]+)\"\s*,", text):
+        open_paren = text.find("(", rm.start())
+        close_paren = _find_matching(text, open_paren, "(", ")") if open_paren != -1 else -1
+        if close_paren == -1:
+            continue
+        raw_path = rm.group(1)
+        pfx = ""
+        for ns, ne, npfx in nest_spans:
+            if ns < rm.start() < ne:
+                pfx = join_url_path(pfx, npfx) if pfx else npfx
+        full_p = join_url_path(pfx, raw_path) if pfx else raw_path
+        args_body = text[rm.end() : close_paren]
+        for hm in re.finditer(r"\b(get|post|put|delete|patch|any)\s*\(\s*([A-Za-z0-9_:]+)\s*\)", args_body):
+            meth = "ANY" if hm.group(1) == "any" else hm.group(1).upper()
+            handler = hm.group(2).rsplit("::", 1)[-1]
+            found.append(
+                {
+                    "kind": "api",
+                    "method": meth,
+                    "path": raw_path,
+                    "full_path": full_p,
+                    "handler": handler,
+                    "summary": "",
+                    "tags": [],
+                    "line": line_no(text, rm.start()),
+                }
+            )
+
+    # 2. Actix-web & Rocket attribute macros: `#[get("/orders/{id}")] async fn get_order(...)`
+    for am in re.finditer(
+        r"#\[\s*(?:actix_web::|rocket::)?(get|post|put|delete|patch)\s*\(\s*\"([^\"]+)\"[^)]*\)\s*\]"
+        r"(?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-zA-Z_]\w*)\s*\(",
+        text,
+        re.S,
+    ):
+        meth = am.group(1).upper()
+        raw_path = am.group(2)
+        handler = am.group(3)
+        found.append(
+            {
+                "kind": "api",
+                "method": meth,
+                "path": raw_path,
+                "full_path": raw_path,
+                "handler": handler,
+                "summary": "",
+                "tags": [],
+                "line": line_no(text, am.start()),
+            }
+        )
+    return found, statuses
+
+
+def _extract_ruby_routes(text: str) -> list[dict[str, Any]]:
+    """Extract Ruby on Rails config/routes.rb endpoints (namespace, scope, resources, verb routes)."""
+    found: list[dict[str, Any]] = []
+    prefix_stack: list[tuple[int, str]] = []
+    for idx, raw_ln in enumerate(text.splitlines(), 1):
+        stripped = raw_ln.split("#", 1)[0].strip()
+        if not stripped:
+            continue
+        indent = len(raw_ln) - len(raw_ln.lstrip(" "))
+        while prefix_stack and stripped == "end" and indent <= prefix_stack[-1][0]:
+            prefix_stack.pop()
+            break
+        if stripped == "end":
+            continue
+
+        ns_m = re.match(r"^(?:namespace|scope)\s+[:\"']([^\"'\s,]+)", stripped)
+        if ns_m and stripped.endswith("do"):
+            seg = "/" + ns_m.group(1).strip("/:")
+            prefix_stack.append((indent, seg))
+            continue
+
+        cur_pfx = ""
+        for _, seg in prefix_stack:
+            cur_pfx = join_url_path(cur_pfx, seg)
+
+        res_m = re.match(r"^resources?\s+:([a-zA-Z_]\w*)", stripped)
+        if res_m:
+            res_name = res_m.group(1)
+            ep_path = "/" + res_name
+            full_p = join_url_path(cur_pfx, ep_path) if cur_pfx else ep_path
+            found.append(
+                {
+                    "kind": "api",
+                    "method": "ANY",
+                    "path": ep_path,
+                    "full_path": full_p,
+                    "handler": f"{res_name}_controller",
+                    "summary": "Rails resource",
+                    "tags": [],
+                    "line": idx,
+                }
+            )
+            continue
+
+        vm = re.match(
+            r"^(get|post|put|patch|delete|match)\s+[\"']([^\"']+)[\"'](?:.*?(?:to:|=>)\s*[\"']([^\"']+)[\"'])?",
+            stripped,
+        )
+        if vm:
+            meth = "ANY" if vm.group(1) == "match" else vm.group(1).upper()
+            raw_p = vm.group(2)
+            ep_path = raw_p if raw_p.startswith("/") else "/" + raw_p
+            full_p = join_url_path(cur_pfx, ep_path) if cur_pfx else ep_path
+            handler = (vm.group(3) or "").replace("#", ".")
+            found.append(
+                {
+                    "kind": "api",
+                    "method": meth,
+                    "path": ep_path,
+                    "full_path": full_p,
+                    "handler": handler,
+                    "summary": "",
+                    "tags": [],
+                    "line": idx,
+                }
+            )
+    return found
+
+
+def _extract_php_routes(text: str) -> list[dict[str, Any]]:
+    """Extract PHP Laravel (Route::get/prefix/apiResource) and Symfony (#[Route(...)]) endpoints."""
+    found: list[dict[str, Any]] = []
+
+    # Track Laravel `Route::prefix('api/v1')->group(function () { ... })` blocks
+    group_spans: list[tuple[int, int, str]] = []
+    for gm in re.finditer(r"Route::prefix\s*\(\s*[\"']([^\"']+)[\"']\s*\)\s*->\s*group\s*\(\s*function\s*\([^)]*\)\s*\{", text):
+        b_open = gm.end() - 1
+        b_close = _find_matching(text, b_open, "{", "}")
+        if b_close != -1:
+            group_spans.append((b_open, b_close, "/" + gm.group(1).strip("/")))
+
+    def _pfx_at(pos: int) -> str:
+        pfx = ""
+        for bs, be, bp in group_spans:
+            if bs < pos < be:
+                pfx = join_url_path(pfx, bp) if pfx else bp
+        return pfx
+
+    # 1. Laravel verb routes: `Route::get('/orders/{id}', [OrderController::class, 'show'])`
+    for m in re.finditer(
+        r"Route::(get|post|put|patch|delete|any)\s*\(\s*[\"']([^\"']+)[\"']\s*,\s*(?:\[\s*([A-Za-z0-9_\\]+)::class\s*,\s*[\"']([A-Za-z_]\w*)[\"']\s*\]|[\"']([^\"']+)[\"'])?",
+        text,
+    ):
+        meth = "ANY" if m.group(1).lower() == "any" else m.group(1).upper()
+        raw_p = "/" + m.group(2).lstrip("/")
+        pfx = _pfx_at(m.start())
+        full_p = join_url_path(pfx, raw_p) if pfx else raw_p
+        handler = m.group(4) or (m.group(5) or "").replace("@", ".") or (m.group(3) or "").rsplit("\\", 1)[-1]
+        found.append(
+            {
+                "kind": "api",
+                "method": meth,
+                "path": raw_p,
+                "full_path": full_p,
+                "handler": handler,
+                "summary": "",
+                "tags": [],
+                "line": line_no(text, m.start()),
+            }
+        )
+
+    # 2. Laravel `Route::apiResource('orders', OrderController::class)` / `Route::resource(...)`
+    for rm in re.finditer(
+        r"Route::(?:apiResource|resource)\s*\(\s*[\"']([^\"']+)[\"']\s*,\s*([A-Za-z0-9_\\]+)(?:::class)?",
+        text,
+    ):
+        raw_p = "/" + rm.group(1).lstrip("/")
+        pfx = _pfx_at(rm.start())
+        full_p = join_url_path(pfx, raw_p) if pfx else raw_p
+        handler = rm.group(2).rsplit("\\", 1)[-1]
+        found.append(
+            {
+                "kind": "api",
+                "method": "ANY",
+                "path": raw_p,
+                "full_path": full_p,
+                "handler": handler,
+                "summary": "Laravel resource",
+                "tags": [],
+                "line": line_no(text, rm.start()),
+            }
+        )
+
+    # 3. Symfony PHP 8 attributes: `#[Route('/orders', methods: ['GET', 'POST'])] public function list()`
+    for sm in re.finditer(
+        r"#\[Route\s*\(\s*[\"']([^\"']+)[\"']([^]]*)\)\]\s*(?:#\[[^\]]*\]\s*)*(?:public\s+)?(?:static\s+)?function\s+([a-zA-Z_]\w*)\s*\(",
+        text,
+        re.S,
+    ):
+        raw_p = "/" + sm.group(1).lstrip("/")
+        tail = sm.group(2) or ""
+        handler = sm.group(3)
+        mm = re.search(r"methods\s*:\s*\[([^\]]+)\]", tail)
+        methods = [x.upper() for x in re.findall(r"[\"'](GET|POST|PUT|DELETE|PATCH)[\"']", mm.group(1), re.I)] if mm else ["ANY"]
+        for meth in methods or ["ANY"]:
+            found.append(
+                {
+                    "kind": "api",
+                    "method": meth,
+                    "path": raw_p,
+                    "full_path": raw_p,
+                    "handler": handler,
+                    "summary": "",
+                    "tags": [],
+                    "line": line_no(text, sm.start()),
+                }
+            )
+    return found
+
+
+def _extract_csharp_routes(text: str) -> tuple[list[dict[str, Any]], set[str]]:
+    """Extract C# / ASP.NET Core controller & Minimal API routes and status enums."""
+    found: list[dict[str, Any]] = []
+    statuses: set[str] = set()
+
+    # C# status enums
+    for em in re.finditer(r"\benum\s+(\w*(?:Status|State|Stage|Step|Phase)\w*)\s*\{", text):
+        end = _find_matching(text, em.end() - 1, "{", "}")
+        if end == -1:
+            continue
+        for seg in text[em.end() : end].split(","):
+            km = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]{1,39})\b", seg)
+            if km:
+                statuses.add(km.group(1))
+
+    # 1. Controller class-level `[Route("api/[controller]")]` + `[HttpGet("...")]`
+    cls_re = re.compile(
+        r"(?:\[[^\]]+\]\s*)*\b(?:public|internal)\s+(?:sealed\s+|abstract\s+|partial\s+)*class\s+([A-Za-z_]\w*)[^{]*\{",
+        re.S,
+    )
+    for cm in cls_re.finditer(text):
+        header = cm.group(0)
+        cls_name = cm.group(1)
+        b_open = cm.end() - 1
+        b_close = _find_matching(text, b_open, "{", "}")
+        body = text[b_open : b_close + 1] if b_close != -1 else text[b_open:]
+
+        ctrl_token = re.sub(r"Controller$", "", cls_name).lower()
+        rm = re.search(r"\[Route\s*\(\s*\"([^\"]+)\"\s*\)\]", header)
+        cls_pfx = rm.group(1).replace("[controller]", ctrl_token) if rm else ""
+        if cls_pfx and not cls_pfx.startswith("/"):
+            cls_pfx = "/" + cls_pfx
+
+        for am in re.finditer(
+            r"\[Http(Get|Post|Put|Delete|Patch)(?:\s*\(\s*(?:Template\s*=\s*)?\"([^\"]*)\"[^)]*\))?\]"
+            r"(?:\s*\[[^\]]+\])*\s*(?:public|private|protected|internal)\s+(?:async\s+)?[A-Za-z0-9_<>,\s\[\]?]+\s+([A-Za-z_]\w*)\s*\(",
+            body,
+            re.S,
+        ):
+            meth = am.group(1).upper()
+            sub_p = am.group(2) or ""
+            handler = am.group(3)
+            full_p = join_url_path(cls_pfx, sub_p) if cls_pfx else ("/" + sub_p.lstrip("/") if sub_p else "/")
+            found.append(
+                {
+                    "kind": "api",
+                    "method": meth,
+                    "path": sub_p or "/",
+                    "full_path": full_p,
+                    "handler": handler,
+                    "summary": "",
+                    "tags": [],
+                    "line": line_no(text, b_open + am.start()),
+                }
+            )
+
+    # 2. ASP.NET Minimal API: `app.MapGet("/orders/{id}", GetOrder)`
+    for mm in re.finditer(
+        r"\b[A-Za-z_]\w*\.Map(Get|Post|Put|Delete|Patch)\s*\(\s*\"([^\"]+)\"\s*,\s*([A-Za-z0-9_.]+)?",
+        text,
+    ):
+        meth = mm.group(1).upper()
+        raw_p = "/" + mm.group(2).lstrip("/")
+        found.append(
+            {
+                "kind": "api",
+                "method": meth,
+                "path": raw_p,
+                "full_path": raw_p,
+                "handler": (mm.group(3) or "").rsplit(".", 1)[-1],
+                "summary": "Minimal API",
+                "tags": [],
+                "line": line_no(text, mm.start()),
+            }
+        )
+    return found, statuses
+
+
+def _extract_graphql_entries(rel_file: str, text: str, suffix: str) -> list[dict[str, Any]]:
+    """Extract GraphQL queries/mutations/subscriptions from SDL (.graphql/.gql), TS/NestJS, and Spring Java/Kotlin."""
+    found: list[dict[str, Any]] = []
+    if suffix in (".graphql", ".gql"):
+        for tm in re.finditer(r"\b(?:extend\s+)?type\s+(Query|Mutation|Subscription)\s*\{", text):
+            op_kind = tm.group(1).upper()
+            b_open = tm.end() - 1
+            b_close = _find_matching(text, b_open, "{", "}")
+            if b_close == -1:
+                continue
+            body = text[b_open + 1 : b_close]
+            for fm in re.finditer(r"^\s*([a-zA-Z_]\w*)\s*(?:\([^)]*\))?\s*:", body, re.M):
+                fname = fm.group(1)
+                found.append(
+                    {
+                        "kind": "graphql",
+                        "method": op_kind,
+                        "path": f"graphql:{fname}",
+                        "full_path": f"graphql:{fname}",
+                        "handler": fname,
+                        "summary": f"GraphQL {tm.group(1)}",
+                        "tags": [],
+                        "line": line_no(text, b_open + 1 + fm.start()),
+                    }
+                )
+        return found
+
+    if suffix in (".ts", ".js", ".mjs", ".cjs"):
+        for m in re.finditer(
+            r"@(Query|Mutation|Subscription)\s*\([^)]*\)(?:\s*@[A-Za-z0-9_]+\([^)]*\))*\s*(?:public\s+)?(?:async\s+)?([a-zA-Z_]\w*)\s*\(",
+            text,
+            re.S,
+        ):
+            op_kind = m.group(1).upper()
+            handler = m.group(2)
+            found.append(
+                {
+                    "kind": "graphql",
+                    "method": op_kind,
+                    "path": f"graphql:{handler}",
+                    "full_path": f"graphql:{handler}",
+                    "handler": handler,
+                    "summary": f"GraphQL {m.group(1)}",
+                    "tags": [],
+                    "line": line_no(text, m.start()),
+                }
+            )
+    elif suffix in (".java", ".kt"):
+        for m in re.finditer(
+            r"@(Query|Mutation|Subscription)Mapping(?:\s*\([^)]*\))?(?:\s*@[A-Za-z0-9_]+(?:\([^)]*\))?)*\s*(?:(?:public|protected|private|suspend)\s+)*(?:fun\s+|[A-Za-z0-9_<>,\s\[\]?]+\s+)([a-zA-Z_]\w*)\s*\(",
+            text,
+            re.S,
+        ):
+            op_kind = m.group(1).upper()
+            handler = m.group(2)
+            found.append(
+                {
+                    "kind": "graphql",
+                    "method": op_kind,
+                    "path": f"graphql:{handler}",
+                    "full_path": f"graphql:{handler}",
+                    "handler": handler,
+                    "summary": f"Spring GraphQL {m.group(1)}",
+                    "tags": [],
+                    "line": line_no(text, m.start()),
+                }
+            )
+    return found
+
+
+def _extract_async_jobs(text: str, suffix: str) -> list[dict[str, Any]]:
+    """Extract scheduled cron tasks and message queue consumers across Java/Kotlin, TS/JS, and Go."""
+    found: list[dict[str, Any]] = []
+    if suffix in (".java", ".kt"):
+        for m in re.finditer(
+            r"@(Scheduled|KafkaListener|RabbitListener|SqsListener|JmsListener)\s*\(([^)]*)\)"
+            r"(?:\s*@[A-Za-z0-9_]+(?:\([^)]*\))?)*\s*(?:(?:public|protected|private|suspend)\s+)*(?:fun\s+|[A-Za-z0-9_<>,\s\[\]?]+\s+)([a-zA-Z_]\w*)\s*\(",
+            text,
+            re.S,
+        ):
+            ann, args_s, handler = m.group(1), m.group(2), m.group(3)
+            label_m = re.search(r"\"([^\"]{1,60})\"", args_s)
+            tag = label_m.group(1) if label_m else handler
+            kind_lbl = "CRON" if ann == "Scheduled" else "QUEUE"
+            found.append(
+                {
+                    "kind": "job",
+                    "method": kind_lbl,
+                    "path": f"{kind_lbl.lower()}:{tag}",
+                    "full_path": f"{kind_lbl.lower()}:{tag}",
+                    "handler": handler,
+                    "summary": f"@{ann}",
+                    "tags": [],
+                    "line": line_no(text, m.start()),
+                }
+            )
+    elif suffix in (".ts", ".js", ".mjs", ".cjs"):
+        for m in re.finditer(
+            r"@(Cron|Process|MessagePattern|EventPattern)\s*\(([^)]*)\)(?:\s*@[A-Za-z0-9_]+\([^)]*\))*\s*(?:public\s+)?(?:async\s+)?([a-zA-Z_]\w*)\s*\(",
+            text,
+            re.S,
+        ):
+            ann, args_s, handler = m.group(1), m.group(2), m.group(3)
+            label_m = re.search(r"[\"'`]([^\"'`]{1,60})[\"'`]", args_s)
+            tag = label_m.group(1) if label_m else handler
+            kind_lbl = "CRON" if ann == "Cron" else "QUEUE"
+            found.append(
+                {
+                    "kind": "job",
+                    "method": kind_lbl,
+                    "path": f"{kind_lbl.lower()}:{tag}",
+                    "full_path": f"{kind_lbl.lower()}:{tag}",
+                    "handler": handler,
+                    "summary": f"@{ann}",
+                    "tags": [],
+                    "line": line_no(text, m.start()),
+                }
+            )
+        for wm in re.finditer(r"\bnew\s+Worker\s*\(\s*[\"'`]([^\"'`]+)[\"'`]", text):
+            qname = wm.group(1)
+            found.append(
+                {
+                    "kind": "job",
+                    "method": "QUEUE",
+                    "path": f"queue:{qname}",
+                    "full_path": f"queue:{qname}",
+                    "handler": _enclosing_js_function(text, wm.start()) or f"{qname}_worker",
+                    "summary": "BullMQ Worker",
+                    "tags": [],
+                    "line": line_no(text, wm.start()),
+                }
+            )
+    elif suffix == ".go":
+        for cm in re.finditer(r"\.AddFunc\s*\(\s*\"([^\"]+)\"\s*,\s*([A-Za-z0-9_.]+)", text):
+            found.append(
+                {
+                    "kind": "job",
+                    "method": "CRON",
+                    "path": f"cron:{cm.group(1)}",
+                    "full_path": f"cron:{cm.group(1)}",
+                    "handler": cm.group(2).rsplit(".", 1)[-1],
+                    "summary": "Go cron job",
+                    "tags": [],
+                    "line": line_no(text, cm.start()),
+                }
+            )
+    return found
+
+
+def _extract_filebased_pages(rel_file: str, text: str) -> list[dict[str, Any]]:
+    """Infer frontend page routes from Next.js App Router, Nuxt pages/, and SvelteKit +page.svelte."""
+    norm = rel_file.replace("\\", "/")
+    if "/api/" in f"/{norm}":
+        return []
+
+    def _norm_seg(seg: str) -> str:
+        if seg.startswith("(") and seg.endswith(")"):
+            return ""
+        m_catch = re.match(r"^\[\.\.\.(.+)\]$", seg)
+        if m_catch:
+            return f":{m_catch.group(1)}"
+        m_dyn = re.match(r"^\[(.+)\]$", seg)
+        if m_dyn:
+            return f":{m_dyn.group(1)}"
+        return seg
+
+    page_path = ""
+    title = ""
+    # 1. Next.js App Router: app/**/page.tsx|jsx
+    m_next = re.search(r"(?:^|/)app/(.*)page\.(?:tsx|jsx|ts|js)$", norm)
+    if m_next:
+        parts = [_norm_seg(s) for s in m_next.group(1).strip("/").split("/") if s]
+        parts = [p for p in parts if p]
+        page_path = "/" + "/".join(parts)
+        title = (parts[-1] if parts else "Home").lstrip(":")
+    # 2. SvelteKit: routes/**/+page.svelte
+    elif norm.endswith("+page.svelte") and ("/routes/" in f"/{norm}"):
+        sub = re.sub(r"^.*?routes/", "", norm)
+        sub = re.sub(r"/?\+page\.svelte$", "", sub)
+        parts = [_norm_seg(s) for s in sub.strip("/").split("/") if s]
+        parts = [p for p in parts if p]
+        page_path = "/" + "/".join(parts)
+        title = (parts[-1] if parts else "Home").lstrip(":")
+    # 3. Nuxt: pages/**/*.vue
+    elif norm.endswith(".vue") and ("/pages/" in f"/{norm}"):
+        sub = re.sub(r"^.*?pages/", "", norm)[:-4]
+        raw_parts = [s for s in sub.strip("/").split("/") if s]
+        if raw_parts and raw_parts[-1] == "index":
+            raw_parts = raw_parts[:-1]
+        parts = [_norm_seg(s) for s in raw_parts]
+        parts = [p for p in parts if p]
+        page_path = "/" + "/".join(parts)
+        title = (parts[-1] if parts else "Home").lstrip(":")
+
+    if not page_path:
+        return []
+    tm = re.search(r"<title[^>]*>([^<]{1,60})</title>|\btitle\s*:\s*[\"']([^\"']{1,60})[\"']", text)
+    if tm:
+        title = (tm.group(1) or tm.group(2) or title).strip()
+    return [
+        {
+            "kind": "page",
+            "path": page_path,
+            "title": title,
+            "menu_group": "",
+            "menu_code": "",
+            "line": 1,
+        }
+    ]
+
+
 def extract_repo_metadata(
     repo: Path,
     files: list[str],
@@ -1413,9 +2143,9 @@ def extract_repo_metadata(
             if pat.search(text):
                 file_externals[f].add(label)
 
-        # SQL / ORM tables
-        if suffix in (".py", ".java", ".kt", ".go", ".ts", ".js", ".mjs", ".cjs", ".sql"):
-            tbls = extract_sql_tables(text, strict_sql_context=(suffix != ".sql"), file_path=f)
+        # SQL / ORM tables (includes Rust/Ruby/PHP/C#/Prisma/SQL DDL)
+        if suffix in (".py", ".java", ".kt", ".go", ".ts", ".js", ".mjs", ".cjs", ".sql", ".rs", ".rb", ".php", ".cs", ".prisma"):
+            tbls = extract_sql_tables(text, strict_sql_context=(suffix not in (".sql", ".prisma")), file_path=f)
             for tbl, ops in tbls.items():
                 file_tables[f][tbl].update(ops)
 
@@ -1427,7 +2157,7 @@ def extract_repo_metadata(
             depends_edges.extend(py_deps)
             file_statuses[f].update(py_sts)
 
-        # Java / Kotlin extraction (supports multi-class files, Spring Boot, and JAX-RS)
+        # Java / Kotlin extraction (supports multi-class files, Spring Boot, JAX-RS, GraphQL & async jobs)
         elif suffix in (".java", ".kt"):
             pkg_m = JAVA_PACKAGE.search(text)
             pkg = pkg_m.group(1) if pkg_m else ""
@@ -1488,10 +2218,38 @@ def extract_repo_metadata(
                         is_kotlin=(suffix == ".kt"),
                     )
                 )
+            entries[f].extend(_extract_graphql_entries(f, text, suffix))
+            entries[f].extend(_extract_async_jobs(text, suffix))
 
-        # Go extraction (Gin / Echo / Fiber / Chi / net/http + Group prefixes)
+        # Go extraction (Gin / Echo / Fiber / Chi / net/http + Group prefixes + cron jobs)
         elif suffix == ".go":
             entries[f].extend(_extract_go_routes(text))
+            entries[f].extend(_extract_async_jobs(text, suffix))
+
+        # Rust extraction (Axum / Actix-web / Rocket + status enums)
+        elif suffix == ".rs":
+            rs_eps, rs_sts = _extract_rust_routes(text)
+            entries[f].extend(rs_eps)
+            file_statuses[f].update(rs_sts)
+
+        # Ruby / Rails routes extraction
+        elif suffix == ".rb":
+            if "routes" in Path(f).stem.lower() or "Rails.application.routes" in text:
+                entries[f].extend(_extract_ruby_routes(text))
+
+        # PHP / Laravel / Symfony routes extraction
+        elif suffix == ".php":
+            entries[f].extend(_extract_php_routes(text))
+
+        # C# / ASP.NET Core routes & status enums extraction
+        elif suffix == ".cs":
+            cs_eps, cs_sts = _extract_csharp_routes(text)
+            entries[f].extend(cs_eps)
+            file_statuses[f].update(cs_sts)
+
+        # GraphQL SDL files (.graphql / .gql)
+        elif suffix in (".graphql", ".gql"):
+            entries[f].extend(_extract_graphql_entries(f, text, suffix))
 
         # JS / TS backend & frontend extraction
         if suffix in (".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx"):
@@ -1536,6 +2294,8 @@ def extract_repo_metadata(
             if "@Controller" in text:
                 entries[f].extend(_extract_nestjs_routes(text))
             entries[f].extend(_extract_nextjs_routes(f, text))
+            entries[f].extend(_extract_graphql_entries(f, text, suffix))
+            entries[f].extend(_extract_async_jobs(text, suffix))
 
         if suffix in (".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte"):
             consts = dict(CONST_STR.findall(text))
@@ -1611,6 +2371,23 @@ def extract_repo_metadata(
                         "line": line_no(text, m.start()),
                     }
                 )
+
+            # tRPC client calls: trpc.orders.create.useMutation() -> /trpc/orders.create
+            for tm in TRPC_CALL.finditer(text):
+                proc_path = tm.group(1)
+                op = tm.group(2)
+                entries[f].append(
+                    {
+                        "kind": "call",
+                        "method": "POST" if "mutat" in op.lower() else "GET",
+                        "path": f"/trpc/{proc_path}",
+                        "handler": _enclosing_js_function(text, tm.start()),
+                        "line": line_no(text, tm.start()),
+                    }
+                )
+
+            # File-based frontend pages (Next.js App Router, Nuxt, SvelteKit)
+            entries[f].extend(_extract_filebased_pages(f, text))
 
         is_route_file = suffix in (".js", ".ts", ".jsx", ".tsx") and (
             "router" in f.lower()
