@@ -38,8 +38,11 @@ def check_integrity() -> list[str]:
         except (OSError, json.JSONDecodeError) as exc:
             errors.append(f"invalid manifest.json: {exc}")
         else:
-            if not str(manifest.get("version") or "").strip():
+            version_str = str(manifest.get("version") or "").strip()
+            if not version_str:
                 errors.append("manifest.json missing non-empty 'version'")
+            elif not re.match(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$", version_str):
+                errors.append(f"manifest.json 'version' is not valid semver: {version_str!r}")
             cli_rel = str(manifest.get("cli") or "").strip()
             if not cli_rel or not (ROOT / cli_rel).is_file():
                 errors.append(f"manifest.json 'cli' missing or not a file: {cli_rel!r}")
@@ -48,6 +51,9 @@ def check_integrity() -> list[str]:
                 target = ROOT / rel
                 if not target.exists():
                     errors.append(f"manifest.json lists missing path: {rel}")
+            for req_script in ("scripts/config.py", "scripts/export.py"):
+                if not (ROOT / req_script).is_file():
+                    errors.append(f"missing required Round 4 module: {req_script}")
             for py_file in sorted(SCRIPTS_DIR.glob("*.py")):
                 rel_py = py_file.relative_to(ROOT).as_posix()
                 if rel_py not in listed_files:
@@ -76,6 +82,9 @@ def check_integrity() -> list[str]:
         for slot in ("__PAGE_TITLE__", "__CODEMAP_JSON__"):
             if slot not in vtext:
                 errors.append(f"templates/viewer_template.html missing slot {slot}")
+        for anchor in ("cmdPalette", "healthScoreGauge", "densityBtn", "exportOverviewMdBtn", "layerDepsCard"):
+            if anchor not in vtext:
+                errors.append(f"templates/viewer_template.html missing Round 4 UI anchor {anchor!r}")
         if re.search(r"<(?:script|link)\b[^>]*(?:src|href)\s*=\s*['\"]https?://", vtext, re.IGNORECASE):
             errors.append("templates/viewer_template.html must not reference external http(s):// script/link URLs")
         node_bin = shutil.which("node")

@@ -11,11 +11,13 @@ directories, Toolbox scripts, or PATH, and launches `<ide> --line <line> -- <fil
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 IDE_EXE_MAP = {
@@ -23,6 +25,10 @@ IDE_EXE_MAP = {
     "webstorm": ("webstorm64.exe", "webstorm.exe"),
     "idea": ("idea64.exe", "idea.exe"),
     "goland": ("goland64.exe", "goland.exe"),
+    "rider": ("rider64.exe", "rider.exe"),
+    "rustrover": ("rustrover64.exe", "rustrover.exe"),
+    "phpstorm": ("phpstorm64.exe", "phpstorm.exe"),
+    "rubymine": ("rubymine64.exe", "rubymine.exe"),
 }
 
 IDE_UNIX_BIN = {
@@ -30,6 +36,10 @@ IDE_UNIX_BIN = {
     "webstorm": ("webstorm", "webstorm.sh"),
     "idea": ("idea", "idea.sh"),
     "goland": ("goland", "goland.sh"),
+    "rider": ("rider", "rider.sh"),
+    "rustrover": ("rustrover", "rustrover.sh"),
+    "phpstorm": ("phpstorm", "phpstorm.sh"),
+    "rubymine": ("rubymine", "rubymine.sh"),
 }
 
 IDE_DIR_PREFIX = {
@@ -37,7 +47,13 @@ IDE_DIR_PREFIX = {
     "webstorm": "webstorm",
     "idea": "intellij idea",
     "goland": "goland",
+    "rider": "rider",
+    "rustrover": "rustrover",
+    "phpstorm": "phpstorm",
+    "rubymine": "rubymine",
 }
+
+ALL_SCHEMES: tuple[str, ...] = tuple(IDE_EXE_MAP.keys())
 
 
 def _find_on_path(names: tuple[str, ...]) -> Path | None:
@@ -265,11 +281,41 @@ def generate_linux_desktop_entry(scheme: str, *, python_exe: str | None = None) 
     )
 
 
+def list_schemes() -> list[dict[str, Any]]:
+    """List all supported JetBrains URI schemes and whether an executable is currently detected."""
+    items: list[dict[str, Any]] = []
+    for key in ALL_SCHEMES:
+        exe = find_ide_executable(key)
+        items.append(
+            {
+                "scheme": key,
+                "uri_prefix": f"{key}://",
+                "found": exe is not None,
+                "executable": str(exe) if exe else "",
+            }
+        )
+    return items
+
+
+def check_scheme(scheme: str) -> dict[str, Any]:
+    """Inspect a single IDE scheme for support and local executable discovery."""
+    key = (scheme or "").strip().lower()
+    supported = key in IDE_EXE_MAP
+    exe = find_ide_executable(key) if supported else None
+    return {
+        "scheme": key,
+        "supported": supported,
+        "uri_prefix": f"{key}://" if key else "",
+        "found": exe is not None,
+        "executable": str(exe) if exe else "",
+    }
+
+
 def register_windows_protocols(
     uninstall: bool = False,
-    schemes: tuple[str, ...] = ("pycharm", "webstorm", "idea", "goland"),
+    schemes: tuple[str, ...] = ALL_SCHEMES,
 ) -> list[str]:
-    """Register (or remove) HKCU URL protocols for pycharm://, webstorm://, idea://, goland://."""
+    """Register (or remove) HKCU URL protocols for supported JetBrains IDEs."""
     if sys.platform != "win32":
         return []
     import winreg
@@ -307,16 +353,39 @@ def register_windows_protocols(
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "--register":
+    argv = sys.argv[1:]
+    want_json = "--json" in argv
+    args_clean = [a for a in argv if a != "--json"]
+    if args_clean and args_clean[0] == "--register":
         for ln in register_windows_protocols(uninstall=False):
             print("REGISTERED:", ln)
-    elif len(sys.argv) >= 2 and sys.argv[1] == "--uninstall":
+    elif args_clean and args_clean[0] == "--uninstall":
         for ln in register_windows_protocols(uninstall=True):
             print("UNINSTALLED:", ln)
-    elif len(sys.argv) >= 3 and sys.argv[1] == "--print-desktop":
+    elif len(args_clean) >= 2 and args_clean[0] == "--print-desktop":
         try:
-            sys.stdout.write(generate_linux_desktop_entry(sys.argv[2]))
+            sys.stdout.write(generate_linux_desktop_entry(args_clean[1]))
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
-    elif len(sys.argv) >= 2:
-        raise SystemExit(handle_uri(sys.argv[1]))
+    elif args_clean and args_clean[0] == "--list-schemes":
+        items = list_schemes()
+        if want_json:
+            print(json.dumps({"platform": sys.platform, "schemes": items}, ensure_ascii=False, indent=2))
+        else:
+            for it in items:
+                status = it["executable"] if it["found"] else "(not detected)"
+                print(f"{it['uri_prefix']:<14} {status}")
+    elif len(args_clean) >= 2 and args_clean[0] == "--check":
+        info = check_scheme(args_clean[1])
+        if want_json:
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+        else:
+            if not info["supported"]:
+                print(f"UNSUPPORTED: {info['scheme']!r} (supported: {', '.join(ALL_SCHEMES)})")
+            else:
+                state = info["executable"] if info["found"] else "supported (executable not detected)"
+                print(f"{info['uri_prefix']} -> {state}")
+        if not info["supported"]:
+            raise SystemExit(2)
+    elif args_clean:
+        raise SystemExit(handle_uri(args_clean[0]))

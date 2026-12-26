@@ -1542,9 +1542,52 @@ def cmd_serve(args: argparse.Namespace) -> None:
 
 
 def cmd_register_ide(args: argparse.Namespace) -> None:
-    from open_jetbrains import register_windows_protocols
+    from open_jetbrains import ALL_SCHEMES, list_schemes, register_windows_protocols
 
-    rows = register_windows_protocols(uninstall=args.uninstall)
+    if getattr(args, "list", False):
+        items = list_schemes()
+        if getattr(args, "json", False):
+            print(json.dumps({"platform": sys.platform, "schemes": items}, ensure_ascii=False, indent=2))
+            return
+        print(f"JETBRAINS SCHEMES ({len(items)}):")
+        for it in items:
+            status = it["executable"] if it["found"] else "(auto-detect on launch)"
+            print(f"  {it['uri_prefix']:<14} -> {status}")
+        return
+
+    raw_schemes = (getattr(args, "schemes", None) or "").strip()
+    if raw_schemes:
+        chosen = tuple(s.strip().lower() for s in raw_schemes.split(",") if s.strip())
+        invalid = [s for s in chosen if s not in ALL_SCHEMES]
+        if invalid:
+            raise SystemExit(
+                f"unknown IDE scheme(s): {', '.join(invalid)}. Supported: {', '.join(ALL_SCHEMES)}"
+            )
+    else:
+        chosen = ALL_SCHEMES
+
+    rows = register_windows_protocols(uninstall=args.uninstall, schemes=chosen)
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "platform": sys.platform,
+                    "windows_hkcu_supported": sys.platform == "win32",
+                    "uninstall": bool(args.uninstall),
+                    "schemes": list(chosen),
+                    "results": rows,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    if sys.platform != "win32" and not rows:
+        print(
+            f"Windows HKCU registration is only applicable on Windows (current platform: {sys.platform}). "
+            "Use `--list` to inspect schemes or `python3 scripts/open_jetbrains.py --print-desktop <scheme>` on Linux."
+        )
+        return
     for r in rows:
         print(r)
 
@@ -1755,8 +1798,14 @@ def main() -> None:
     p_doc.add_argument("--json", action="store_true", help="Emit diagnostic report as JSON")
     p_doc.set_defaults(func=cmd_doctor)
 
-    p_reg = sub.add_parser("register-ide", help="Register HKCU pycharm://, webstorm://, idea:// URI handlers on Windows")
+    p_reg = sub.add_parser(
+        "register-ide",
+        help="Inspect or register HKCU JetBrains URI handlers (pycharm/webstorm/idea/goland/rider/rustrover/phpstorm/rubymine)",
+    )
     p_reg.add_argument("--uninstall", action="store_true", help="Remove registered URI handlers")
+    p_reg.add_argument("--list", action="store_true", help="List supported JetBrains URI schemes and detected executables")
+    p_reg.add_argument("--schemes", help="Comma-separated subset of schemes to register/uninstall (e.g. pycharm,rustrover)")
+    p_reg.add_argument("--json", action="store_true", help="Emit structured JSON output")
     p_reg.set_defaults(func=cmd_register_ide)
 
     args = ap.parse_args()

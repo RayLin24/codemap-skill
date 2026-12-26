@@ -37,10 +37,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Check CLI version and environment doctor
+      - name: Check CLI version, config init, IDE schemes, and environment doctor
         run: |
           python scripts/codemap.py --version
           python scripts/codemap.py doctor --json
+          python scripts/codemap.py init --show --json
+          python scripts/open_jetbrains.py --list-schemes --json
       - name: Run fast unit & integrity test suite
         run: python tests/run_all.py --fast --verbose
 

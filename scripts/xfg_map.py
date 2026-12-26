@@ -16,6 +16,7 @@ shortstat, directory counts) in Python so the CLI works without bash.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -138,13 +139,18 @@ def node_id(token: str, used: set[str]) -> str:
     return cand
 
 
-_SOURCE_EXT_RE = re.compile(r"\.(py|java|kt|vue|svelte|ts|tsx|js|jsx|mjs|go|rs|rb|php)$", re.IGNORECASE)
+_SOURCE_EXT_RE = re.compile(
+    r"\.(py|java|kt|vue|svelte|ts|tsx|js|jsx|mjs|go|rs|rb|php|cs|graphql|gql)$",
+    re.IGNORECASE,
+)
 
 
 def map_role(path: str) -> str:
     low = path.replace("\\", "/").lower()
     padded = "/" + low.lstrip("/")
     name = low.rsplit("/", 1)[-1]
+    if name.endswith((".graphql", ".gql")):
+        return "api"
     if "/app/api/" in padded or "/pages/api/" in padded:
         return "api"
     if re.search(r"\.controller\.[a-z]+$", name):
@@ -161,15 +167,48 @@ def map_role(path: str) -> str:
         return "router"
     if name.endswith((".ts", ".js", ".mjs")) and "/api/" in padded:
         return "fe_api"
-    if any(k in padded for k in ("/repositories/", "/repository/", "/dao/", "/mapper/", "/internal/repo/", "/internal/store/")):
+    if (
+        name.endswith(("dbcontext.cs", "schema.prisma"))
+        or any(
+            k in padded
+            for k in (
+                "/repositories/",
+                "/repository/",
+                "/dao/",
+                "/mapper/",
+                "/internal/repo/",
+                "/internal/store/",
+                "/dbcontext/",
+            )
+        )
+        or (name.endswith(".cs") and "/data/" in padded)
+    ):
         return "db"
-    if "/services/" in padded or "/service/" in padded:
+    if any(k in padded for k in ("/services/", "/service/", "/jobs/", "/workers/", "/tasks/", "/consumers/")):
         return "service"
-    if "/domain/" in padded or "/entities/" in padded or "/entity/" in padded:
+    if any(
+        k in padded
+        for k in ("/domain/", "/entities/", "/entity/", "/models/", "/model/", "/app/models/")
+    ) or name == "schema.rs":
         return "domain"
-    if any(k in padded for k in ("/routes/", "/controllers/", "/controller/", "/endpoints/", "/handlers/", "/internal/handler/", "/cmd/")):
+    if any(
+        k in padded
+        for k in (
+            "/routes/",
+            "/controllers/",
+            "/controller/",
+            "/app/controllers/",
+            "/app/http/controllers/",
+            "/endpoints/",
+            "/handlers/",
+            "/internal/handler/",
+            "/cmd/",
+            "/graphql/",
+            "/resolvers/",
+        )
+    ):
         return "api"
-    if name.endswith((".py", ".java", ".kt", ".go")) and "/api/" in padded:
+    if name.endswith((".py", ".java", ".kt", ".go", ".rs", ".rb", ".php", ".cs")) and "/api/" in padded:
         return "api"
     return "core"
 
@@ -279,6 +318,12 @@ def iter_trees(feat: dict[str, Any]) -> list[dict[str, Any]]:
     for ep in feat.get("be_apis") or []:
         if ep.get("tree"):
             trees.append(ep["tree"])
+    for jb in feat.get("be_jobs") or []:
+        if jb.get("tree"):
+            trees.append(jb["tree"])
+    for gq in feat.get("be_graphql") or []:
+        if gq.get("tree"):
+            trees.append(gq["tree"])
     for pg in feat.get("fe_pages") or []:
         for t in pg.get("trees") or []:
             if t:
@@ -482,6 +527,8 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
     externals: list[str] = []
     file_apis: dict[str, list[str]] = defaultdict(list)
     file_pages: dict[str, list[str]] = defaultdict(list)
+    file_jobs: dict[str, list[str]] = defaultdict(list)
+    file_graphql: dict[str, list[str]] = defaultdict(list)
     primary_tree: list[dict[str, Any]] = []
     primary_raw: dict[str, Any] | None = None
     primary_link: dict[str, Any] | None = None
@@ -510,6 +557,18 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
             pg_label = f"{pp} ({pt})".strip() if pt else pp
             if pf and pp and pg_label not in file_pages[pf]:
                 file_pages[pf].append(pg_label)
+        for jb in list(feat.get("be_jobs") or []) + [c for c in (feat.get("call_chains") or []) if c.get("kind") == "job"]:
+            jf = (jb.get("file") or "").replace("\\", "/")
+            jp = jb.get("full_path") or jb.get("path") or jb.get("handler") or ""
+            j_label = f"{jb.get('method') or 'JOB'} {jp}".strip()
+            if jf and jp and j_label not in file_jobs[jf]:
+                file_jobs[jf].append(j_label)
+        for gq in list(feat.get("be_graphql") or []) + [c for c in (feat.get("call_chains") or []) if c.get("kind") == "graphql"]:
+            gf = (gq.get("file") or "").replace("\\", "/")
+            gp = gq.get("full_path") or gq.get("path") or gq.get("handler") or ""
+            g_label = f"{gq.get('method') or 'GQL'} {gp}".strip()
+            if gf and gp and g_label not in file_graphql[gf]:
+                file_graphql[gf].append(g_label)
 
         seeds = set(feature_files(feat))
         enriched: dict[str, Any] = enrich_files_from_graphs(seeds, graphs) if graphs else {"files": sorted(seeds), "methods": {}}
@@ -695,6 +754,8 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
         "externals": externals,
         "file_apis": dict(file_apis),
         "file_pages": dict(file_pages),
+        "file_jobs": dict(file_jobs),
+        "file_graphql": dict(file_graphql),
         "primary_tree": primary_tree,
         "primary_raw": primary_raw,
         "primary_link": primary_link,
@@ -783,7 +844,7 @@ def build_overview(classes: list[dict[str, Any]], edges: list[tuple[str, str]], 
     ids = {c["token"]: node_id(c["token"], used) for c in classes}
     lines = ["flowchart LR", CLASSDEFS, ""]
     for role in ROLE_ORDER:
-        group = [c for c in classes if c["role"] == role]
+        group = sorted((c for c in classes if c["role"] == role), key=lambda c: (c["file"], c["token"]))
         if not group:
             continue
         sid = node_id("sg_" + role, used)
@@ -799,7 +860,7 @@ def build_overview(classes: list[dict[str, Any]], edges: list[tuple[str, str]], 
         lines.append("    end")
     seen_e: set[tuple[str, str]] = set()
     by_file = class_by_file(classes)
-    for a, b in edges:
+    for a, b in sorted(edges):
         ca, cb = by_file.get(a), by_file.get(b)
         if not ca or not cb or ca["token"] not in ids or cb["token"] not in ids:
             continue
@@ -809,7 +870,7 @@ def build_overview(classes: list[dict[str, Any]], edges: list[tuple[str, str]], 
         seen_e.add(pair)
         lines.append(f"    {pair[0]} --> {pair[1]}")
     # Sink edges: anchor tables to db/repository first, externals to service/api first.
-    sinks = [c for c in classes if c["role"] in {"table", "external"}]
+    sinks = sorted((c for c in classes if c["role"] in {"table", "external"}), key=lambda c: (c["role"], c["token"]))
     callers = [c for c in classes if c["role"] in {"service", "db", "api"}]
     if callers and sinks:
         table_anchor = (
@@ -836,7 +897,7 @@ def build_overview(classes: list[dict[str, Any]], edges: list[tuple[str, str]], 
     for c in classes:
         buckets[styles[c["token"]]].append(ids[c["token"]])
     lines.append("")
-    for mclass, nids in buckets.items():
+    for mclass, nids in sorted(buckets.items()):
         if nids:
             lines.append(f"    class {','.join(nids)} {mclass}")
     return "\n".join(lines)
@@ -1166,6 +1227,8 @@ def build_docs_and_tree(
     pitfalls = [p for p in (narrative.get("pitfalls") or []) if isinstance(p, dict)]
     file_apis: dict[str, list[str]] = model.get("file_apis") or {}
     file_pages: dict[str, list[str]] = model.get("file_pages") or {}
+    file_jobs: dict[str, list[str]] = model.get("file_jobs") or {}
+    file_graphql: dict[str, list[str]] = model.get("file_graphql") or {}
     callers: dict[str, set[str]] = defaultdict(set)
     callees: dict[str, set[str]] = defaultdict(set)
     by_file = class_by_file(classes)
@@ -1206,6 +1269,10 @@ def build_docs_and_tree(
                 bits.append(li("接口", "、".join(file_apis[c["file"]][:4])))
             if c["role"] == "frontend" and file_pages.get(c["file"]):
                 bits.append(li("页面路由", "、".join(file_pages[c["file"]][:4])))
+            if file_jobs.get(c["file"]):
+                bits.append(li("异步任务", "、".join(file_jobs[c["file"]][:4])))
+            if file_graphql.get(c["file"]):
+                bits.append(li("GraphQL", "、".join(file_graphql[c["file"]][:4])))
             if c["methods"]:
                 shown = "、".join(m["name"] for m in c["methods"][:6])
                 extra = f"（另有 {c['omitted']} 个符号未展开）" if c["omitted"] else ""
@@ -1800,7 +1867,23 @@ def run_build(data_path: Path, out_dir: Path, force: bool, slug: str | None) -> 
         cmd.extend(["--slug", slug])
     if force:
         cmd.append("--force")
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        timeout_sec = max(5, int(os.environ.get("CODEMAP_XFG_TIMEOUT", "120")))
+    except ValueError:
+        timeout_sec = 120
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_sec,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(
+            f"build-map.mjs timed out after {timeout_sec}s (override via CODEMAP_XFG_TIMEOUT)"
+        ) from exc
     output = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode != 0:
         raise SystemExit(output.strip() or "build-map.mjs failed")
