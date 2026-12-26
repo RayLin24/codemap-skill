@@ -464,8 +464,8 @@ class Round4ConfigAndCallgraphTest(unittest.TestCase):
             (cs_api / "Shop.csproj").write_text("<Project/>", encoding="utf-8")
             (cs_web / "package.json").write_text('{"dependencies":{"react":"^18"}}', encoding="utf-8")
             det_fe, det_be = callgraph.detect_sibling_pair(cs_api)
-            self.assertEqual(det_fe, cs_web)
-            self.assertEqual(det_be, cs_api)
+            self.assertEqual(det_fe, cs_web.resolve())
+            self.assertEqual(det_be, cs_api.resolve())
 
             # Same-package preservation for C#, Rust, PHP
             self.assertTrue(callgraph._is_same_package_call("src/Orders/A.cs", "src/Orders/B.cs"))

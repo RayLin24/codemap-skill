@@ -1326,7 +1326,7 @@ def analyze_single_repo(
     for fa, sa in feature_stats.items():
         for fb, cnt in sa["depends_on"].items():
             if fb in feature_stats and fa in feature_stats[fb]["depends_on"]:
-                pair = tuple(sorted((fa, fb)))
+                pair: tuple[str, str] = (fa, fb) if fa <= fb else (fb, fa)
                 if pair not in seen_pairs:
                     seen_pairs.add(pair)
                     smells.append(
@@ -1341,7 +1341,7 @@ def analyze_single_repo(
     for la, lsa in layer_stats.items():
         for lb, cnt in lsa["depends_on"].items():
             if lb in layer_stats and la in layer_stats[lb]["depends_on"]:
-                lpair = tuple(sorted((la, lb)))
+                lpair: tuple[str, str] = (la, lb) if la <= lb else (lb, la)
                 if lpair not in seen_layer_pairs:
                     seen_layer_pairs.add(lpair)
                     smells.append(

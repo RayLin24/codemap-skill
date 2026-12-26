@@ -347,8 +347,10 @@ class MapEngineTests(unittest.TestCase):
             self.assertEqual(list(out.rglob("*.html")), [])
 
             # `/` cannot appear in a basename, so `*/` and `</script>` cannot
-            # either. `<` and `*` can, and both are stripped out of the comment.
-            hostile = "evil*<alert>.json"
+            # either. On POSIX test `<` and `*`; on Windows NTFS forbids `*<>`
+            # in filenames, so test `;`, `$`, `(`, `)`, `'` which must also be
+            # stripped from the generated JS comment.
+            hostile = "evil;$alert(1)'.json" if sys.platform == "win32" else "evil*<alert>.json"
             data = tmp_path / hostile
             data.write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
             built = subprocess.run(
@@ -362,7 +364,8 @@ class MapEngineTests(unittest.TestCase):
             comment = re.search(r"由 scripts/build-map\.mjs 从 (\S+) 生成于", html)
             self.assertIsNotNone(comment)
             assert comment is not None
-            self.assertNotRegex(comment.group(1), r"[<>]")
+            self.assertRegex(comment.group(1), r"^[A-Za-z0-9._-]+$")
+            self.assertNotRegex(comment.group(1), r"[<>*;$()']")
             self.assertNotIn("securityLevel: 'loose'", html)
             self.assertIn("securityLevel: 'strict'", html)
 
