@@ -23,6 +23,7 @@
     "scripts/callgraph.py",
     "scripts/extractors.py",
     "scripts/render.py",
+    "scripts/export.py",
     "scripts/validator.py",
     "scripts/scaffold.py",
     "scripts/doctor.py",
