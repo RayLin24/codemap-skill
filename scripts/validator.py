@@ -248,6 +248,8 @@ def _validate_overview(data: Any, issues: list[dict[str, str]]) -> None:
     if not isinstance(data, dict):
         issues.append(_issue("error", fname, "$", "root must be a JSON object"))
         return
+    if data.get("_draft") is True:
+        issues.append(_issue("warning", fname, "_draft", "file is still a generated scaffold draft; replace TODOs and remove '_draft'"))
     if not isinstance(data.get("title"), str) or not data["title"].strip():
         issues.append(_issue("warning", fname, "title", "recommended non-empty 'title'"))
     if not isinstance(data.get("summary"), str) or not data["summary"].strip():
@@ -278,6 +280,8 @@ def _validate_feature_narrative(
     if not isinstance(data, dict):
         issues.append(_issue("error", fname, "$", "root must be a JSON object"))
         return
+    if data.get("_draft") is True:
+        issues.append(_issue("warning", fname, "_draft", "file is still a generated scaffold draft; replace TODOs and remove '_draft'"))
 
     if not isinstance(data.get("zh_name"), str) or not data["zh_name"].strip():
         issues.append(_issue("error", fname, "zh_name", "missing non-empty 'zh_name'"))
@@ -376,13 +380,14 @@ def _validate_feature_narrative(
 
 
 def inspect_narrative_files(out_dir: Path, expected_features: list[str]) -> dict[str, list[str]]:
-    """Lightweight scan for corrupt JSON and orphan narrative files (used by `status`)."""
+    """Lightweight scan for corrupt JSON, orphan, and draft narrative files (used by `status`)."""
     nar_dir = out_dir / "narrative"
     invalid: list[str] = []
     orphans: list[str] = []
+    drafts: list[str] = []
     expected_set = set(expected_features)
     if not nar_dir.is_dir():
-        return {"invalid": invalid, "orphans": orphans}
+        return {"invalid": invalid, "orphans": orphans, "drafts": drafts}
     for p in sorted(nar_dir.glob("*.json")):
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
@@ -392,9 +397,11 @@ def inspect_narrative_files(out_dir: Path, expected_features: list[str]) -> dict
         if not isinstance(data, dict):
             invalid.append(p.name)
             continue
+        if data.get("_draft") is True:
+            drafts.append(p.name)
         if not p.name.startswith("_") and p.stem not in expected_set:
             orphans.append(p.name)
-    return {"invalid": invalid, "orphans": orphans}
+    return {"invalid": invalid, "orphans": orphans, "drafts": drafts}
 
 
 def validate_codemap(out_dir: Path, codemap_data: dict[str, Any]) -> dict[str, Any]:

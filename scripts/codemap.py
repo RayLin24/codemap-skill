@@ -9,6 +9,8 @@ Subcommands:
   impact  <symbol> Reverse blast-radius lookup up to APIs & frontend pages.
   status  [repo]   Check graph freshness, narrative progress, and changed/stale features.
   validate [repo]  Validate narrative/*.json schema, Mermaid headers, and cited file:line refs.
+  scaffold [repo]  Generate source-grounded draft narrative/*.json scaffolds from codemap.json.
+  doctor           Check Python, uvx, git, Node, Chrome, and bundled asset readiness.
   map     [repo]   Build an xfg three-pane HTML map from codemap.json + narrative.
 """
 
@@ -286,6 +288,28 @@ def cmd_trace(args: argparse.Namespace) -> None:
     features = data["unified_features"] if data.get("mode") == "fullstack" else data["features"]
     matched = match_trace_features(features, args.query)
 
+    if getattr(args, "json", False):
+        payload = {
+            "query": args.query,
+            "count": len(matched),
+            "matches": [
+                {
+                    "key": k,
+                    "name_hints": f.get("name_hints") or [],
+                    "menu_groups": f.get("menu_groups") or [],
+                    "tables": f.get("tables") or {},
+                    "statuses": f.get("statuses") or [],
+                    "external_services": f.get("external_services") or [],
+                    "fe_pages": f.get("fe_pages") or [],
+                    "fullstack_links": f.get("fullstack_links") or [],
+                    "be_apis": f.get("be_apis") or [c for c in f.get("call_chains", []) if c.get("kind") == "api"],
+                }
+                for k, f in matched[:5]
+            ],
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
     if not matched:
         print(f"No feature or endpoint matched '{args.query}'. Available features: {', '.join(features.keys())}")
         return
@@ -335,6 +359,7 @@ def cmd_impact(args: argparse.Namespace) -> None:
         graph_dirs.append(("repo", Path(data["graph_dir"])))
 
     total_seeds = 0
+    results: list[dict[str, Any]] = []
     for label, gdir in graph_dirs:
         if not (gdir / "graph.json").exists():
             continue
@@ -342,6 +367,25 @@ def cmd_impact(args: argparse.Namespace) -> None:
         if res["seed_count"] == 0:
             continue
         total_seeds += res["seed_count"]
+        results.append({"scope": label, **res})
+
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "query": args.symbol,
+                    "depth": args.depth,
+                    "total_seeds": total_seeds,
+                    "results": results,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+
+    for res in results:
+        label = res["scope"]
         print(f"=== IMPACT [{label}] query={res['query']} (matched {res['seed_count']} seeds) ===")
         for s in res["seeds"]:
             print(f"  Seed: {s['symbol']} ({s['file']}:{s['line']})")
@@ -370,7 +414,10 @@ def cmd_status(args: argparse.Namespace) -> None:
     out_dir = resolve_out_dir(repo, args.out, args.outside)
     cm_path = out_dir / "codemap.json"
     if not cm_path.exists():
-        print(f"NOT_INITIALIZED: {out_dir}")
+        if getattr(args, "json", False):
+            print(json.dumps({"initialized": False, "out_dir": str(out_dir)}, ensure_ascii=False, indent=2))
+        else:
+            print(f"NOT_INITIALIZED: {out_dir}")
         return
     data = json.loads(cm_path.read_text(encoding="utf-8"))
     ov, nars = load_narratives(out_dir)
@@ -378,10 +425,29 @@ def cmd_status(args: argparse.Namespace) -> None:
     stale = compute_stale_features(data, data)
     missing = [k for k in feats if k not in nars]
     health = inspect_narrative_files(out_dir, feats)
+    if getattr(args, "json", False):
+        payload = {
+            "initialized": True,
+            "out_dir": str(out_dir),
+            "mode": data.get("mode", "single"),
+            "generated_at": data.get("generated_at"),
+            "overview": bool(ov),
+            "total_features": len(feats),
+            "narrated_count": len(feats) - len(missing),
+            "missing": missing,
+            "stale": stale,
+            "invalid": health["invalid"],
+            "orphans": health["orphans"],
+            "drafts": health["drafts"],
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
     print(f"MODE: {data.get('mode', 'single')}  GENERATED: {data.get('generated_at')}")
     print(f"OVERVIEW: {'yes' if ov else 'missing'}  NARRATIVES: {len(feats) - len(missing)}/{len(feats)}")
     print(f"MISSING ({len(missing)}): {', '.join(missing) or 'none'}")
     print(f"STALE_SINCE_LAST_RUN ({len(stale)}): {', '.join(stale) or 'none'}")
+    if health["drafts"]:
+        print(f"DRAFT_NARRATIVES ({len(health['drafts'])}): {', '.join(health['drafts'])}")
     if health["invalid"]:
         print(f"INVALID_NARRATIVES ({len(health['invalid'])}): {', '.join(health['invalid'])}")
     if health["orphans"]:
@@ -398,7 +464,7 @@ def cmd_validate(args: argparse.Namespace) -> None:
         raise SystemExit(f"codemap.json not found under {out_dir}; run `analyze` first")
     data = json.loads(cm_path.read_text(encoding="utf-8"))
     report = validate_codemap(out_dir, data)
-    if args.json:
+    if getattr(args, "json", False):
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         status = "OK" if report["ok"] else "FAILED"
@@ -410,6 +476,39 @@ def cmd_validate(args: argparse.Namespace) -> None:
             tag = "ERROR" if item["level"] == "error" else "WARN "
             print(f"  [{tag}] {item['file']} ({item['field']}): {item['message']}")
     if report["error_count"] > 0 or (args.strict and report["warning_count"] > 0):
+        raise SystemExit(1)
+
+
+def cmd_scaffold(args: argparse.Namespace) -> None:
+    from scaffold import generate_scaffolds
+
+    repo = Path(args.repo).resolve()
+    out_dir = resolve_out_dir(repo, args.out, args.outside)
+    cm_path = out_dir / "codemap.json"
+    if not cm_path.exists():
+        raise SystemExit(f"codemap.json not found under {out_dir}; run `analyze` first")
+    data = json.loads(cm_path.read_text(encoding="utf-8"))
+    result = generate_scaffolds(out_dir, data, feature_filter=args.feature, force=args.force)
+    if getattr(args, "json", False):
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    print(f"SCAFFOLD  created={len(result['created'])} skipped={len(result['skipped'])}")
+    print(f"  dir: {result['narrative_dir']}")
+    if result["created"]:
+        print(f"  created: {', '.join(result['created'])}")
+    if result["skipped"]:
+        print(f"  skipped (existing): {', '.join(result['skipped'])}")
+
+
+def cmd_doctor(args: argparse.Namespace) -> None:
+    from doctor import format_doctor_report, run_doctor
+
+    report = run_doctor()
+    if getattr(args, "json", False):
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(format_doctor_report(report))
+    if not report["ok"]:
         raise SystemExit(1)
 
 
@@ -471,6 +570,7 @@ def main() -> None:
     p_tr.add_argument("--out")
     p_tr.add_argument("--outside", action="store_true")
     p_tr.add_argument("--show-noise", action="store_true")
+    p_tr.add_argument("--json", action="store_true", help="Emit structured JSON instead of text")
     p_tr.set_defaults(func=cmd_trace)
 
     p_im = sub.add_parser("impact", help="Reverse blast-radius analysis for a symbol/file")
@@ -479,12 +579,14 @@ def main() -> None:
     p_im.add_argument("--out")
     p_im.add_argument("--outside", action="store_true")
     p_im.add_argument("--depth", type=int, default=4)
+    p_im.add_argument("--json", action="store_true", help="Emit structured JSON instead of text")
     p_im.set_defaults(func=cmd_impact)
 
     p_st = sub.add_parser("status", help="Show codemap coverage & git staleness")
     p_st.add_argument("repo", nargs="?", default=".")
     p_st.add_argument("--out")
     p_st.add_argument("--outside", action="store_true")
+    p_st.add_argument("--json", action="store_true", help="Emit structured JSON instead of text")
     p_st.set_defaults(func=cmd_status)
 
     p_val = sub.add_parser("validate", help="Validate narrative/*.json schema and verify cited file:line refs")
@@ -494,6 +596,19 @@ def main() -> None:
     p_val.add_argument("--strict", action="store_true", help="Exit non-zero on warnings as well as errors")
     p_val.add_argument("--json", action="store_true", help="Emit validation report as JSON")
     p_val.set_defaults(func=cmd_validate)
+
+    p_sc = sub.add_parser("scaffold", help="Generate source-grounded draft narrative/*.json scaffolds")
+    p_sc.add_argument("repo", nargs="?", default=".")
+    p_sc.add_argument("--out")
+    p_sc.add_argument("--outside", action="store_true")
+    p_sc.add_argument("--feature", help="Only scaffold a specific feature key")
+    p_sc.add_argument("--force", action="store_true", help="Overwrite existing narrative JSON files")
+    p_sc.add_argument("--json", action="store_true", help="Emit generation summary as JSON")
+    p_sc.set_defaults(func=cmd_scaffold)
+
+    p_doc = sub.add_parser("doctor", help="Diagnose local runtime tools and bundled skill assets")
+    p_doc.add_argument("--json", action="store_true", help="Emit diagnostic report as JSON")
+    p_doc.set_defaults(func=cmd_doctor)
 
     p_reg = sub.add_parser("register-ide", help="Register HKCU pycharm://, webstorm://, idea:// URI handlers on Windows")
     p_reg.add_argument("--uninstall", action="store_true", help="Remove registered URI handlers")
