@@ -138,24 +138,38 @@ def node_id(token: str, used: set[str]) -> str:
     return cand
 
 
+_SOURCE_EXT_RE = re.compile(r"\.(py|java|kt|vue|svelte|ts|tsx|js|jsx|mjs|go|rs|rb|php)$", re.IGNORECASE)
+
+
 def map_role(path: str) -> str:
     low = path.replace("\\", "/").lower()
+    padded = "/" + low.lstrip("/")
     name = low.rsplit("/", 1)[-1]
-    if name.endswith((".vue", ".tsx", ".jsx")) or "/views/" in low or "/pages/" in low:
-        return "frontend"
-    if "/router/" in low:
-        return "router"
-    if name.endswith((".ts", ".js", ".mjs")) and "/api/" in low:
-        return "fe_api"
-    if any(k in low for k in ("/repositories/", "/repository/", "/dao/", "/mapper/")):
-        return "db"
-    if "/services/" in low or "/service/" in low:
-        return "service"
-    if "/domain/" in low or "/entities/" in low or "/entity/" in low:
-        return "domain"
-    if any(k in low for k in ("/routes/", "/controllers/", "/controller/", "/endpoints/", "/handlers/")):
+    if "/app/api/" in padded or "/pages/api/" in padded:
         return "api"
-    if name.endswith((".py", ".java", ".kt")) and "/api/" in low:
+    if re.search(r"\.controller\.[a-z]+$", name):
+        return "api"
+    if re.search(r"\.service\.[a-z]+$", name):
+        return "service"
+    if re.search(r"\.(?:repository|repo|dao)\.[a-z]+$", name):
+        return "db"
+    if re.search(r"\.(?:entity|model|schema)\.[a-z]+$", name):
+        return "domain"
+    if name.endswith((".vue", ".svelte", ".tsx", ".jsx")) or "/views/" in padded or "/pages/" in padded:
+        return "frontend"
+    if "/router/" in padded or "/routers/" in padded and name.endswith((".ts", ".js", ".tsx", ".jsx")):
+        return "router"
+    if name.endswith((".ts", ".js", ".mjs")) and "/api/" in padded:
+        return "fe_api"
+    if any(k in padded for k in ("/repositories/", "/repository/", "/dao/", "/mapper/", "/internal/repo/", "/internal/store/")):
+        return "db"
+    if "/services/" in padded or "/service/" in padded:
+        return "service"
+    if "/domain/" in padded or "/entities/" in padded or "/entity/" in padded:
+        return "domain"
+    if any(k in padded for k in ("/routes/", "/controllers/", "/controller/", "/endpoints/", "/handlers/", "/internal/handler/", "/cmd/")):
+        return "api"
+    if name.endswith((".py", ".java", ".kt", ".go")) and "/api/" in padded:
         return "api"
     return "core"
 
@@ -426,12 +440,12 @@ def enrich_files_from_graphs(seed: set[str], graphs: list[dict[str, Any]]) -> di
                     name = Path(sf).name
                     if name in {"package.json", "pyproject.toml", "main.py"} or name.startswith("__init__"):
                         continue
-                    if not re.search(r"\.(py|java|kt|vue|ts|tsx|js|jsx)$", sf):
+                    if not _SOURCE_EXT_RE.search(sf):
                         continue
                     if rel == "calls":
                         nxt.add(sf)
                     elif rel in {"dynamic_import", "imports_from", "imports"} and (
-                        "/router/" in sf or name.endswith((".vue", ".tsx", ".jsx"))
+                        "/router/" in sf or name.endswith((".vue", ".svelte", ".tsx", ".jsx"))
                     ):
                         nxt.add(sf)
         known |= nxt
@@ -466,6 +480,8 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
     edges: set[tuple[str, str]] = set()
     tables: dict[str, list[str]] = {}
     externals: list[str] = []
+    file_apis: dict[str, list[str]] = defaultdict(list)
+    file_pages: dict[str, list[str]] = defaultdict(list)
     primary_tree: list[dict[str, Any]] = []
     primary_raw: dict[str, Any] | None = None
     primary_link: dict[str, Any] | None = None
@@ -480,6 +496,20 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
                     tables[t].append(op)
         for ex in list(feat.get("external_services") or []) + [d for d in (nar.get("external_deps") or []) if isinstance(d, str)]:
             _add_external(externals, ex)
+
+        for ep in list(feat.get("be_apis") or []) + [c for c in (feat.get("call_chains") or []) if c.get("kind") == "api"]:
+            ef = (ep.get("file") or "").replace("\\", "/")
+            ep_path = ep.get("full_path") or ep.get("path") or ""
+            ep_label = f"{ep.get('method') or 'API'} {ep_path}".strip()
+            if ef and ep_path and ep_label not in file_apis[ef]:
+                file_apis[ef].append(ep_label)
+        for pg in list(feat.get("fe_pages") or []) + [c for c in (feat.get("call_chains") or []) if c.get("kind") == "page"]:
+            pf = (pg.get("file") or "").replace("\\", "/")
+            pp = pg.get("path") or ""
+            pt = pg.get("title") or ""
+            pg_label = f"{pp} ({pt})".strip() if pt else pp
+            if pf and pp and pg_label not in file_pages[pf]:
+                file_pages[pf].append(pg_label)
 
         seeds = set(feature_files(feat))
         enriched: dict[str, Any] = enrich_files_from_graphs(seeds, graphs) if graphs else {"files": sorted(seeds), "methods": {}}
@@ -663,6 +693,8 @@ def collect_model(codemap: dict[str, Any], narratives: dict[str, dict[str, Any]]
         "edges": sorted(edges),
         "tables": tables,
         "externals": externals,
+        "file_apis": dict(file_apis),
+        "file_pages": dict(file_pages),
         "primary_tree": primary_tree,
         "primary_raw": primary_raw,
         "primary_link": primary_link,
@@ -929,6 +961,10 @@ def build_sequence(model: dict[str, Any], styles: dict[str, str]) -> str:
         if ext_method and ext_caller_pid:
             add_part("ExtN", ext["name"])
             messages.append((ext_caller_pid, "ExtN", ext_method["token"]))
+    tbl_sink = next((c for c in classes if c["role"] == "table"), None)
+    if tbl_sink and any(p["id"] == "Repo" for p in participants) and len(participants) < 7:
+        add_part("DB", tbl_sink["name"])
+        messages.append(("Repo", "DB", tbl_sink["token"]))
     if len(participants) < 2 and classes:
         c0 = next(c for c in classes if c["role"] not in {"table", "external"})
         add_part("User", "调用方")
@@ -1012,6 +1048,8 @@ def build_flow(model: dict[str, Any], styles: dict[str, str], scenario: str) -> 
                     nodes.append((did, q, "warnc"))
                     yes = mermaid_text(step.get("yes") or "是")
                     no = mermaid_text(step.get("no") or "否")
+                    yes_edge = mermaid_text(step.get("yes_label") or "是") or "是"
+                    no_edge = mermaid_text(step.get("no_label") or "否") or "否"
                     yid = node_id(f"Y{idx}", used)
                     nid_ = node_id(f"N{idx}", used)
                     ylab = yes + (("<br/>" + extra) if extra else "")
@@ -1021,8 +1059,8 @@ def build_flow(model: dict[str, Any], styles: dict[str, str], scenario: str) -> 
                         first_id = did
                     if prev_id:
                         flow_edges.append(f"    {prev_id} --> {did}")
-                    flow_edges.append(f"    {did} -->|是| {yid}")
-                    flow_edges.append(f"    {did} -->|否| {nid_}")
+                    flow_edges.append(f"    {did} -->|{yes_edge}| {yid}")
+                    flow_edges.append(f"    {did} -->|{no_edge}| {nid_}")
                     prev_id = yid
                 else:
                     title = mermaid_text(step.get("title") or f"步骤{idx}")
@@ -1043,14 +1081,22 @@ def build_flow(model: dict[str, Any], styles: dict[str, str], scenario: str) -> 
             else:
                 lines.append(f"    {nid}[{json_quote(label)}]")
         lines.extend(flow_edges)
-        pitfalls = [p for p in (narrative.get("pitfalls") or []) if isinstance(p, dict)]
-        if pitfalls and prev:
-            pit = pitfalls[0]
-            pid = node_id("Pit", used)
-            plabel = mermaid_text(pit.get("title") or "失败分支")
-            lines.append(f"    {pid}[{json_quote(plabel)}]")
-            lines.append(f"    {prev} -->|失败| {pid}")
-            nodes.append((pid, plabel, "errc"))
+        pitfall_labels: list[str] = []
+        for raw_p in narrative.get("pitfalls") or []:
+            if isinstance(raw_p, dict):
+                lbl = mermaid_text(raw_p.get("title") or raw_p.get("desc") or "")
+            elif isinstance(raw_p, str):
+                lbl = mermaid_text(raw_p)
+            else:
+                lbl = ""
+            if lbl and lbl not in pitfall_labels:
+                pitfall_labels.append(lbl)
+        if pitfall_labels and prev:
+            for p_idx, plabel in enumerate(pitfall_labels[:2], 1):
+                pid = node_id("Pit" if p_idx == 1 else f"Pit{p_idx}", used)
+                lines.append(f"    {pid}[{json_quote(plabel)}]")
+                lines.append(f"    {prev} -->|失败| {pid}")
+                nodes.append((pid, plabel, "errc"))
     else:
         # Linear chain from the call tree when there is no narrative flow.
         chain_nodes: list[str] = []
@@ -1118,6 +1164,8 @@ def build_docs_and_tree(
 
     rules = [r for r in (narrative.get("rules") or []) if isinstance(r, dict)]
     pitfalls = [p for p in (narrative.get("pitfalls") or []) if isinstance(p, dict)]
+    file_apis: dict[str, list[str]] = model.get("file_apis") or {}
+    file_pages: dict[str, list[str]] = model.get("file_pages") or {}
     callers: dict[str, set[str]] = defaultdict(set)
     callees: dict[str, set[str]] = defaultdict(set)
     by_file = class_by_file(classes)
@@ -1154,6 +1202,10 @@ def build_docs_and_tree(
             else:
                 bits.append(li("定位", f"{ROLE_PKG.get(c['role'], '代码')}，{c['file']}"))
             bits.append(li("文件", c["file"]))
+            if c["role"] == "api" and file_apis.get(c["file"]):
+                bits.append(li("接口", "、".join(file_apis[c["file"]][:4])))
+            if c["role"] == "frontend" and file_pages.get(c["file"]):
+                bits.append(li("页面路由", "、".join(file_pages[c["file"]][:4])))
             if c["methods"]:
                 shown = "、".join(m["name"] for m in c["methods"][:6])
                 extra = f"（另有 {c['omitted']} 个符号未展开）" if c["omitted"] else ""
@@ -1301,9 +1353,11 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
         ("table", "over", "数据表", "这张表被读写"),
         ("external", "flow", "外部", "调用外部依赖"),
     ]
+    changed_files: set[str] = set()
     if scenario in {"s2", "s4"} and diff:
-        changed = [c for c in classes if diff["files"].get(c["file"])]
-        rest = [c for c in classes if c not in changed and c["role"] not in {"table"}]
+        changed_files = set(diff["files"].keys())
+        changed = [c for c in classes if c["file"] in changed_files]
+        rest = [c for c in classes if c["file"] not in changed_files and c["role"] not in {"table"}]
         ordered = changed + rest
     elif scenario == "s3":
         ordered = [c for c in classes if c["role"] != "table"]
@@ -1311,9 +1365,9 @@ def build_tour(classes: list[dict[str, Any]], scenario: str, model: dict[str, An
         ordered = list(classes)
 
     seen_names: set[str] = set()
-    # Prefer role plan order.
+    # Keep S2/S4 changed files ahead of unchanged neighbors, then follow role plan order.
     role_rank = {role: i for i, (role, *_rest) in enumerate(plan)}
-    ordered.sort(key=lambda c: role_rank.get(c["role"], 50))
+    ordered.sort(key=lambda c: (0 if c["file"] in changed_files else 1, role_rank.get(c["role"], 50)))
     n = 2
     for c in ordered:
         if len(stops) >= 9:
@@ -1434,6 +1488,18 @@ def repo_roots(codemap: dict[str, Any], repo: Path) -> list[Path]:
     return [r for r in out if not any(r != other and other.is_relative_to(r) for other in out)]
 
 
+def _parse_numstat_path(raw: str) -> str:
+    """Resolve git `--numstat` rename notation (`a/{old => new}/b` or `old => new`) to the new path."""
+    s = (raw or "").strip()
+    if " => " not in s:
+        return s
+    brace_m = re.match(r"^(.*)\{[^}]* => ([^}]*)\}(.*)$", s)
+    if brace_m:
+        joined = f"{brace_m.group(1)}{brace_m.group(2)}{brace_m.group(3)}"
+        return re.sub(r"/+", "/", joined).lstrip("/")
+    return s.split(" => ", 1)[1].strip()
+
+
 def collect_diff(roots: list[Path], baseline: str, current: str) -> dict[str, Any]:
     """Match extract-diff.sh (two-dot name-status, numstat, subjects, directories).
 
@@ -1503,7 +1569,7 @@ def collect_diff(roots: list[Path], baseline: str, current: str) -> dict[str, An
                 continue
             ai = int(cols[0]) if cols[0].isdigit() else 0
             di = int(cols[1]) if cols[1].isdigit() else 0
-            for path in locals_for(cols[2]):
+            for path in locals_for(_parse_numstat_path(cols[2])):
                 numstat[path] = {"add": ai, "del": di}
                 add += ai
                 del_ += di
@@ -1556,7 +1622,7 @@ def apply_diff(model: dict[str, Any], diff: dict[str, Any]) -> dict[str, Any]:
     for path, _status in diff["files"].items():
         if path in known or Path(path).name.startswith("."):
             continue
-        if not re.search(r"\.(py|java|kt|vue|ts|tsx|js|jsx)$", path):
+        if not _SOURCE_EXT_RE.search(path):
             continue
         token = slugify(path).replace("-", "_")
         classes.insert(0, {
@@ -1707,12 +1773,12 @@ def resolve_baseline(roots: list[Path], baseline: str | None, scenario: str) -> 
             raise SystemExit(f"git ref {baseline.strip()!r} is not a commit")
         return baseline.strip()
     if scenario != "s4":
-        raise SystemExit("S2 requires --baseline <git-ref>. S4 defaults to origin/main or main when that ref exists.")
+        raise SystemExit("S2 requires --baseline <git-ref>. S4 defaults to origin/main, main, origin/master, or master.")
     for root in roots:
-        for cand in ("origin/main", "main"):
+        for cand in ("origin/main", "main", "origin/master", "master"):
             if git_run(root, "rev-parse", "--verify", "--quiet", "--end-of-options", cand).returncode == 0:
                 return cand
-    raise SystemExit("S4 could not find origin/main or main. Pass --baseline.")
+    raise SystemExit("S4 could not find origin/main, main, origin/master, or master. Pass --baseline.")
 
 
 def run_build(data_path: Path, out_dir: Path, force: bool, slug: str | None) -> str:
@@ -1741,6 +1807,16 @@ def run_build(data_path: Path, out_dir: Path, force: bool, slug: str | None) -> 
     return output
 
 
+def _read_json_object(path: Path, label: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"failed to read {label} JSON ({path}): {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise SystemExit(f"invalid {label} JSON ({path}): root must be an object")
+    return parsed
+
+
 def generate(
     repo: Path,
     out_dir: Path,
@@ -1760,7 +1836,7 @@ def generate(
         slug = require_slug(slug, "--slug")
 
     if data_file:
-        payload = json.loads(data_file.read_text(encoding="utf-8"))
+        payload = _read_json_object(data_file, "--data")
         raw_slug = slug or (payload.get("meta") or {}).get("slug") or "hand-map"
         slug_value = require_slug(str(raw_slug), "--slug" if slug else "meta.slug")
         map_dir = allocate_map_dir(out_dir, slug_value)
@@ -1784,7 +1860,7 @@ def generate(
     cm_path = out_dir / "codemap.json"
     if not cm_path.is_file():
         raise SystemExit(f"codemap.json not found under {out_dir}; run analyze first")
-    codemap = json.loads(cm_path.read_text(encoding="utf-8"))
+    codemap = _read_json_object(cm_path, "codemap.json")
     overview, narratives = load_narratives(out_dir)
     diff = None
     if scenario in {"s2", "s4"}:
