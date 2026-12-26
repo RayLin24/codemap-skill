@@ -17,6 +17,7 @@ Supports:
 from __future__ import annotations
 
 import ast
+import posixpath
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -85,11 +86,14 @@ SQL_WRITE_RE = re.compile(
 )
 
 # Java Spring Boot & MyBatis regexes
-JAVA_PACKAGE = re.compile(r"^\s*package\s+([a-zA-Z0-9_.]+)\s*;", re.M)
+JAVA_PACKAGE = re.compile(r"^\s*package\s+([a-zA-Z0-9_.]+)\s*;?", re.M)
 JAVA_CLASS_DECL = re.compile(
-    r"\b(?:public\s+)?(?:abstract\s+)?(class|interface|enum)\s+([A-Za-z_]\w*)"
-    r"(?:\s*<[^>]+>)?(?:\s+extends\s+([A-Za-z0-9_.,\s<>]+?))?"
-    r"(?:\s+implements\s+([A-Za-z0-9_.,\s<>]+?))?\s*\{",
+    r"\b(?:(?:public|internal|protected|private|abstract|final|sealed|open|data)\s+)*"
+    r"(class|interface|enum|record)\s+([A-Za-z_]\w*)"
+    r"(?:\s*<[^>]+>)?(?:\s*\([^)]*\))?"
+    r"(?:\s+extends\s+([A-Za-z0-9_.,\s<>]+?))?"
+    r"(?:\s+implements\s+([A-Za-z0-9_.,\s<>]+?))?"
+    r"(?:\s*:\s*([A-Za-z0-9_.,\s<>()]+?))?\s*\{",
     re.S,
 )
 JAVA_CLASS_MAPPING = re.compile(
@@ -105,6 +109,13 @@ JAVA_METHOD_MAPPING = re.compile(
 JAVA_TABLE_ANNOT = re.compile(
     r"@Table(?:Name)?\s*\(\s*(?:(?:value|name)\s*=\s*)?\"([a-zA-Z_][a-zA-Z0-9_]*)\"",
 )
+TYPEORM_ENTITY = re.compile(
+    r"@Entity\s*\(\s*(?:\{\s*[^}]*\bname\s*:\s*)?[\"'`]([a-zA-Z_][a-zA-Z0-9_]*)[\"'`]",
+)
+GO_GORM_TABLE = re.compile(
+    r"func\s*\([^)]+\)\s*TableName\s*\(\s*\)\s*string\s*\{\s*return\s*\"([a-zA-Z_][a-zA-Z0-9_]*)\"",
+    re.S,
+)
 JAVA_TAG_ANNOT = re.compile(
     r"@(?:Tag|Api)\s*\([^)]*(?:name|tags)\s*=\s*\"([^\"]+)\"",
 )
@@ -117,9 +128,12 @@ XML_STMT_BLOCK = re.compile(
     re.S | re.I,
 )
 
-# JS / TS / Vue / Express / Go regexes
+# JS / TS / Vue / Express / NestJS / Go regexes
 JS_ENDPOINT = re.compile(
     r"\b(?:router|app)\.(get|post|put|delete|patch)\s*\(\s*[\"'`]([^\"'`]+)[\"'`]\s*,\s*([A-Za-z0-9_$.]+)?",
+)
+NEST_CONTROLLER = re.compile(
+    r"@Controller\s*\(\s*(?:\{\s*[^}]*\bpath\s*:\s*)?(?:[\"'`]([^\"'`]*)[\"'`])?[^)]*\)",
 )
 GO_ENDPOINT = re.compile(
     r"\.(GET|POST|PUT|DELETE|PATCH|Handle)\s*\(\s*\"([^\"]+)\"\s*,\s*([A-Za-z0-9_.]+)",
@@ -129,7 +143,11 @@ FRONT_CALL = re.compile(
     r"(?:<[^>]*>)?\s*\(\s*[\"'`]([^\"'`]+)[\"'`]",
 )
 FRONT_OBJ_CALL = re.compile(
-    r"\b(?:request|http|axios|service|api|instance|client)\s*(?:<[^>]*>)?\s*\(\s*\{([^{}]{0,400})\}",
+    r"\b(?:request|http|axios|service|api|instance|client)\s*(?:<[^>]*>)?\s*\(\s*(\{)",
+    re.S,
+)
+FRONT_FETCH_CALL = re.compile(
+    r"(?:(?<![.\w])|\b(?:window|globalThis)\.)fetch\s*\(\s*[\"'`]([^\"'`]+)[\"'`](?:\s*,\s*(\{))?",
     re.S,
 )
 FRONT_URL_FIELD = re.compile(r"\burl\s*:\s*[\"'`]([^\"'`]+)[\"'`]")
@@ -225,16 +243,18 @@ def extract_sql_tables(text: str, *, strict_sql_context: bool = True, file_path:
                 tables[tbl].add("R")
                 tables[tbl].add("W")
 
-    for m in JAVA_TABLE_ANNOT.finditer(text):
-        tbl = m.group(1)
-        if _is_valid_table(tbl):
-            tables[tbl].add("R")
-            tables[tbl].add("W")
+    for pat in (JAVA_TABLE_ANNOT, TYPEORM_ENTITY, GO_GORM_TABLE):
+        for m in pat.finditer(text):
+            tbl = m.group(1)
+            if _is_valid_table(tbl):
+                tables[tbl].add("R")
+                tables[tbl].add("W")
 
     # 2. SQL DML extraction: require authentic SQL clause structure (prevents matching English docstrings or `from x import y`)
     if strict_sql_context:
-        # Match actual string literals (Python/JS/Java) rather than raw code or imports
+        # Match actual string literals (Python/JS/TS/Java) rather than raw code or imports
         str_lits = re.findall(r"(?:\"\"\"|''')([\s\S]{10,3000}?)(?:\"\"\"|''')", text)
+        str_lits += re.findall(r"`([^`]{12,3000})`", text)
         str_lits += re.findall(r"(?<!\")\"([^\n\"]{12,500})\"(?!\")", text)
         str_lits += re.findall(r"(?<!')'([^\n']{12,500})'(?!')", text)
         chunks = [
@@ -371,14 +391,83 @@ def _extract_top_level_objects(array_body: str, base_offset: int) -> list[tuple[
     return objs
 
 
+def _resolve_route_import(target: str, router_file: str, source_root: str) -> str:
+    """Resolve '@/...' or relative './'/'../' route imports to clean posix paths."""
+    raw = (target or "").replace("\\", "/")
+    if raw.startswith("@/"):
+        rest = raw[2:]
+        joined = f"{source_root}/{rest}" if source_root else rest
+        return posixpath.normpath(joined)
+    if raw.startswith("./") or raw.startswith("../"):
+        rel_dir = posixpath.dirname(router_file.replace("\\", "/"))
+        return posixpath.normpath(posixpath.join(rel_dir, raw))
+    return raw
+
+
+def _collect_js_imports(clean: str) -> dict[str, str]:
+    """Map imported/lazy-loaded JS/TS component identifiers to their module specifier."""
+    imports: dict[str, str] = {}
+    for m in re.finditer(r"\bimport\s+([A-Za-z_]\w*)\s+from\s+[\"']([^\"']+)[\"']", clean):
+        imports[m.group(1)] = m.group(2)
+    for m in re.finditer(r"\bimport\s+\{([^}]+)\}\s+from\s+[\"']([^\"']+)[\"']", clean):
+        spec = m.group(2)
+        for part in m.group(1).split(","):
+            seg = part.strip()
+            if not seg:
+                continue
+            as_m = re.match(r"[A-Za-z_]\w*\s+as\s+([A-Za-z_]\w*)$", seg)
+            ident = as_m.group(1) if as_m else seg.split()[0]
+            if re.match(r"^[A-Za-z_]\w*$", ident):
+                imports[ident] = spec
+    for m in re.finditer(
+        r"\b(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:(?:React\.)?lazy\s*\(\s*)?\(\s*\)\s*=>\s*import\s*\(\s*[\"']([^\"']+)[\"']\s*\)",
+        clean,
+    ):
+        imports[m.group(1)] = m.group(2)
+    return imports
+
+
 def parse_frontend_routes(
     text: str,
     router_file: str,
     source_root: str,
 ) -> list[dict[str, Any]]:
-    """Recursively parse nested Vue Router / React Router route objects."""
+    """Recursively parse nested Vue Router / React Router route objects and JSX <Route> trees."""
     clean = _strip_js_comments(text)
+    static_imports = _collect_js_imports(clean)
     results: list[dict[str, Any]] = []
+    seen_entries: set[tuple[str, str, int]] = set()
+
+    def record_page(
+        full_path: str,
+        raw_path: str,
+        title: str,
+        group_title: str,
+        menu_code: str,
+        hidden: bool,
+        raw_target: str,
+        pos: int,
+    ) -> None:
+        target = _resolve_route_import(raw_target, router_file, source_root)
+        ln = line_no(text, pos)
+        sig = (full_path, target, ln)
+        if sig in seen_entries:
+            return
+        seen_entries.add(sig)
+        results.append(
+            {
+                "kind": "page",
+                "path": full_path,
+                "raw_path": raw_path,
+                "title": title or group_title,
+                "group_title": group_title,
+                "menu_code": menu_code,
+                "hidden": hidden,
+                "file": target,
+                "router": f"{router_file}:{ln}",
+                "line": ln,
+            }
+        )
 
     def mask_children(obj_text: str) -> tuple[str, list[tuple[int, int, str]]]:
         """Remove children: [...] from obj_text so parent regexes don't match child fields."""
@@ -393,6 +482,18 @@ def parse_frontend_routes(
         child_objs = _extract_top_level_objects(child_body, arr_start + 1)
         masked = obj_text[: m.start()] + " " * (arr_end + 1 - m.start()) + obj_text[arr_end + 1 :]
         return masked, child_objs
+
+    def resolve_own_target(own_text: str) -> str:
+        imp_m = re.search(r"import\s*\(\s*[\"']([^\"']+)[\"']\s*\)", own_text)
+        if imp_m:
+            return imp_m.group(1)
+        comp_m = re.search(r"\b(?:component|Component)\s*:\s*([A-Z][A-Za-z0-9_]*)\b", own_text)
+        if comp_m and comp_m.group(1) in static_imports:
+            return static_imports[comp_m.group(1)]
+        elem_m = re.search(r"\belement\s*:\s*<\s*([A-Z][A-Za-z0-9_]*)\b", own_text)
+        if elem_m and elem_m.group(1) in static_imports:
+            return static_imports[elem_m.group(1)]
+        return ""
 
     def walk_object(obj_text: str, abs_start: int, parent_path: str, group_title: str) -> None:
         own_text, child_objs = mask_children(obj_text)
@@ -416,28 +517,9 @@ def parse_frontend_routes(
                 menu_code = c_m.group(1) if c_m else ""
                 hidden = bool(h_m)
 
-        imp_m = re.search(r"import\s*\(\s*[\"']([^\"']+)[\"']\s*\)", own_text)
-        if imp_m:
-            target = imp_m.group(1)
-            if target.startswith("@/"):
-                target = f"{source_root}/{target[2:]}" if source_root else target[2:]
-            elif target.startswith("./") or target.startswith("../"):
-                rel_dir = str(Path(router_file).parent).replace("\\", "/")
-                target = str((Path(rel_dir) / target).as_posix())
-            results.append(
-                {
-                    "kind": "page",
-                    "path": full_path,
-                    "raw_path": raw_path,
-                    "title": title or group_title,
-                    "group_title": group_title,
-                    "menu_code": menu_code,
-                    "hidden": hidden,
-                    "file": target,
-                    "router": f"{router_file}:{line_no(text, abs_start)}",
-                    "line": line_no(text, abs_start),
-                }
-            )
+        raw_target = resolve_own_target(own_text)
+        if raw_target:
+            record_page(full_path, raw_path, title, group_title, menu_code, hidden, raw_target, abs_start)
 
         next_group = title if (child_objs and title and not group_title) else group_title
         for c_start, _c_end, c_text in child_objs:
@@ -464,6 +546,33 @@ def parse_frontend_routes(
         body = clean[arr_open + 1 : arr_close]
         for o_start, _o_end, o_text in _extract_top_level_objects(body, arr_open + 1):
             walk_object(o_text, o_start, "", "")
+
+    # Also scan React Router JSX <Route path="..." element={<Comp />} /> trees
+    if "<Route" in clean:
+        jsx_stack: list[str] = [""]
+        tag_re = re.compile(r"</Route\s*>|<Route\b((?:[^<>\"']|\"[^\"]*\"|'[^']*'|<[^>]*>)*?)(/?)>", re.S)
+        for m in tag_re.finditer(clean):
+            if m.group(0).startswith("</"):
+                if len(jsx_stack) > 1:
+                    jsx_stack.pop()
+                continue
+            attrs = m.group(1) or ""
+            self_closing = bool(m.group(2))
+            p_m = re.search(r"\bpath\s*=\s*[\"']([^\"']*)[\"']", attrs)
+            raw_path = p_m.group(1) if p_m else ""
+            full_path = join_url_path(jsx_stack[-1], raw_path) if (p_m is not None) else jsx_stack[-1]
+            comp_name = ""
+            el_m = re.search(r"\belement\s*=\s*\{\s*<\s*([A-Z][A-Za-z0-9_]*)\b", attrs)
+            if el_m:
+                comp_name = el_m.group(1)
+            else:
+                cm = re.search(r"\b(?:component|Component)\s*=\s*\{\s*([A-Z][A-Za-z0-9_]*)\s*\}", attrs)
+                if cm:
+                    comp_name = cm.group(1)
+            if comp_name and comp_name in static_imports:
+                record_page(full_path, raw_path, comp_name, "", "", False, static_imports[comp_name], m.start())
+            if not self_closing:
+                jsx_stack.append(full_path)
 
     return results
 
@@ -594,8 +703,10 @@ def _extract_java_routes(
     body_offset: int,
     cls_prefix: str,
     tags: list[str],
+    *,
+    is_kotlin: bool = False,
 ) -> list[dict[str, Any]]:
-    """Brace/paren-aware extractor for Spring Boot @GetMapping/@PostMapping/... methods."""
+    """Brace/paren-aware extractor for Spring Boot @GetMapping/@PostMapping/... methods (Java & Kotlin)."""
     found: list[dict[str, Any]] = []
     body = text[body_offset:]
     pat = re.compile(r"@(Get|Post|Put|Delete|Patch|Request)Mapping\b")
@@ -615,14 +726,30 @@ def _extract_java_routes(
                 pm = re.search(r"(?:(?:value|path)\s*=\s*)?\{?\s*\"([^\"]*)\"", arg_str)
                 if pm:
                     sub_path = pm.group(1)
+                if raw_m == "REQUEST":
+                    rm = re.search(r"\bRequestMethod\.(GET|POST|PUT|DELETE|PATCH)\b", arg_str)
+                    if rm:
+                        method = rm.group(1)
                 pos = close_p + 1
         # Find enclosing method signature after any stacked annotations
         tail = body[pos : pos + 600]
-        hm = re.search(
-            r"(?:public|protected|private)\s+(?:static\s+)?(?:final\s+)?(?:<[^>]+>\s+)?[A-Za-z0-9_<>,\s\[\]?]+\s+([a-zA-Z_]\w*)\s*\(",
-            tail,
-        )
-        handler = hm.group(1) if hm else ""
+        handler = ""
+        if is_kotlin:
+            km = re.search(
+                r"(?:(?:public|internal|protected|private|override|open|final|suspend)\s+)*fun\s+(?:<[^>]+>\s+)?([A-Za-z_]\w*)\s*\(",
+                tail,
+            )
+            if km:
+                handler = km.group(1)
+        if not handler:
+            # Skip any stacked annotations (@ResponseBody, @PreAuthorize(...), etc.)
+            cleaned_tail = re.sub(r"@[A-Za-z_]\w*(?:\s*\([^)]*\))?", " ", tail)
+            hm = re.search(
+                r"(?:(?:public|protected|private|static|final|synchronized)\s+)*(?:<[^>]+>\s+)?[A-Za-z_][A-Za-z0-9_<>,\s\[\]?]*\s+([a-zA-Z_]\w*)\s*\(",
+                cleaned_tail,
+            )
+            if hm and hm.group(1) not in {"if", "for", "while", "switch", "catch", "new", "return"}:
+                handler = hm.group(1)
         pre_win = body[max(0, m.start() - 300) : m.start()]
         op_m = JAVA_OP_ANNOT.search(pre_win)
         ep_path = join_url_path(cls_prefix, sub_path)
@@ -638,6 +765,46 @@ def _extract_java_routes(
                 "line": line_no(text, body_offset + m.start()),
             }
         )
+    return found
+
+
+def _extract_nestjs_routes(text: str) -> list[dict[str, Any]]:
+    """Extract NestJS @Controller(...) + @Get/@Post/@Put/@Delete/@Patch/@All routes."""
+    if "@Controller" not in text:
+        return []
+    clean = _strip_js_comments(text)
+    found: list[dict[str, Any]] = []
+    ctrl_matches = list(NEST_CONTROLLER.finditer(clean))
+    method_pat = re.compile(
+        r"@(Get|Post|Put|Delete|Patch|All)\s*\(\s*(?:[\"'`]([^\"'`]*)[\"'`])?\s*\)",
+    )
+    for idx, cm in enumerate(ctrl_matches):
+        ctrl_prefix = cm.group(1) or ""
+        start = cm.end()
+        end = ctrl_matches[idx + 1].start() if idx + 1 < len(ctrl_matches) else len(clean)
+        segment = clean[start:end]
+        for mm in method_pat.finditer(segment):
+            raw_m = mm.group(1).upper()
+            method = "ANY" if raw_m == "ALL" else raw_m
+            sub_path = mm.group(2) or ""
+            tail = segment[mm.end() : mm.end() + 400]
+            # Strip stacked decorators before the method declaration
+            tail_clean = re.sub(r"@[A-Za-z_]\w*(?:\s*\([^)]*\))?", " ", tail)
+            hm = re.search(r"(?:(?:public|private|protected|async)\s+)*([A-Za-z_]\w*)\s*\(", tail_clean)
+            handler = hm.group(1) if hm and hm.group(1) not in {"constructor", "if", "for", "while"} else ""
+            ep_path = join_url_path(ctrl_prefix, sub_path)
+            found.append(
+                {
+                    "kind": "api",
+                    "method": method,
+                    "path": ep_path,
+                    "full_path": ep_path,
+                    "handler": handler,
+                    "summary": "",
+                    "tags": [],
+                    "line": line_no(text, start + mm.start()),
+                }
+            )
     return found
 
 
@@ -784,10 +951,10 @@ def extract_repo_metadata(
                     for tbl, ops in src_tbls.items():
                         file_tables[f][tbl].update(ops)
 
-                impls = cls_decl.group(4) or ""
-                if kind == "class" and impls:
+                impls = cls_decl.group(4) or cls_decl.group(5) or ""
+                if kind in ("class", "record") and impls:
                     for raw_iface in impls.split(","):
-                        iface = re.sub(r"<[^>]+>", "", raw_iface).strip()
+                        iface = re.sub(r"<[^>]+>|\([^)]*\)", "", raw_iface).strip()
                         if iface:
                             java_impl_map[iface].append({"file": f, "class_name": cls_name, "fqn": fqn})
                 if kind == "class" and cls_name.endswith("Impl"):
@@ -796,7 +963,7 @@ def extract_repo_metadata(
                         if not any(x["file"] == f for x in java_impl_map[cand]):
                             java_impl_map[cand].append({"file": f, "class_name": cls_name, "fqn": fqn})
 
-                entries[f].extend(_extract_java_routes(text, cls_decl.start(), cls_prefix, tags))
+                entries[f].extend(_extract_java_routes(text, cls_decl.start(), cls_prefix, tags, is_kotlin=(suffix == ".kt")))
 
         # Go extraction
         elif suffix == ".go":
@@ -829,6 +996,8 @@ def extract_repo_metadata(
                         "line": line_no(text, m.start()),
                     }
                 )
+            if "@Controller" in text:
+                entries[f].extend(_extract_nestjs_routes(text))
 
         if suffix in (".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte"):
             consts = dict(CONST_STR.findall(text))
@@ -855,7 +1024,11 @@ def extract_repo_metadata(
             for m in FRONT_OBJ_CALL.finditer(text):
                 if m.start() in seen_call_pos:
                     continue
-                obj_body = m.group(1)
+                brace_start = m.start(1)
+                brace_end = _find_matching(text, brace_start, "{", "}")
+                if brace_end == -1 or brace_end - brace_start > 2000:
+                    continue
+                obj_body = text[brace_start + 1 : brace_end]
                 um = FRONT_URL_FIELD.search(obj_body)
                 if not um:
                     continue
@@ -873,7 +1046,33 @@ def extract_repo_metadata(
                     }
                 )
 
-        if suffix in (".js", ".ts", ".jsx", ".tsx") and ("router" in f.lower() or "routes" in f.lower()):
+            for m in FRONT_FETCH_CALL.finditer(text):
+                if m.start() in seen_call_pos:
+                    continue
+                url = resolve_tpl(m.group(1))
+                if not url.startswith(("http://", "https://", "/", "${")):
+                    continue
+                opts = ""
+                if m.group(2):
+                    brace_start = m.start(2)
+                    brace_end = _find_matching(text, brace_start, "{", "}")
+                    if brace_end != -1:
+                        opts = text[brace_start + 1 : min(brace_end, brace_start + 1200)]
+                mm = FRONT_METHOD_FIELD.search(opts)
+                entries[f].append(
+                    {
+                        "kind": "call",
+                        "method": mm.group(1).upper() if mm else "GET",
+                        "path": url,
+                        "handler": _enclosing_js_function(text, m.start()),
+                        "line": line_no(text, m.start()),
+                    }
+                )
+
+        is_route_file = suffix in (".js", ".ts", ".jsx", ".tsx") and (
+            "router" in f.lower() or "routes" in f.lower() or (suffix in (".jsx", ".tsx") and "<Route" in text)
+        )
+        if is_route_file:
             page_entries = parse_frontend_routes(text, f, primary_root)
             for pe in page_entries:
                 target = pe.pop("file")
