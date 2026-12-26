@@ -446,6 +446,7 @@ def _validate_feature_narrative(
             _check_prose_leak(val, fname, prose_key, issues)
             if not is_draft:
                 _check_placeholder(val, fname, prose_key, issues)
+                _check_long_sentence(val, fname, prose_key, issues)
 
     if "flow" in data and data["flow"] is not None:
         _validate_flow_nodes(data["flow"], fname, "flow", roots, file_cache, issues, is_draft=is_draft)

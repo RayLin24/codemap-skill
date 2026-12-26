@@ -195,7 +195,10 @@ def _collect_unified_view(
         fe = codemap_data["frontend"]
         be = codemap_data["backend"]
         title = overview.get("title") or f"{be['repo_name']} × {fe['repo_name']} 全栈图谱"
-        git_label = f"BE {be['git'].get('commit') or '-'} · FE {fe['git'].get('commit') or '-'}"
+        git_label = (
+            f"BE {(be.get('git') or {}).get('commit') or '-'} · "
+            f"FE {(fe.get('git') or {}).get('commit') or '-'}"
+        )
         primary_repo = be["repo"]
         fe_repo = fe["repo"]
         be_repo = be["repo"]
@@ -208,8 +211,8 @@ def _collect_unified_view(
                     {
                         "repo_tag": tag,
                         "name": lname,
-                        "file_count": lstat["file_count"],
-                        "symbol_count": lstat["symbol_count"],
+                        "file_count": lstat.get("file_count", 0),
+                        "symbol_count": lstat.get("symbol_count", 0),
                         "depends_on": dep_sorted,
                         "depends_on_str": deps,
                         "desc": layer_descs.get(lname) or layer_descs.get(f"{tag}/{lname}") or "",
@@ -1150,6 +1153,7 @@ def render_all(
     write_bundle: bool = False,
 ) -> dict[str, Any]:
     """Compile skeleton, MODULES.md, flows/*.md, interactive codemap.html, and optional CODEMAP_BUNDLE.md (#69)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
     overview, narratives = load_narratives(out_dir)
     stale_list = stale_features or []
 

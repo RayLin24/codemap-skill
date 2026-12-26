@@ -30,10 +30,16 @@ def _detect_tech_stack(codemap_data: dict[str, Any]) -> list[str]:
                 files.extend(m.get("files") or [])
             if r.get("repo"):
                 repo_paths.append(Path(r["repo"]))
+        for f in (codemap_data.get("unified_features") or {}).values():
+            files.extend(f.get("fe_files") or [])
+            files.extend(f.get("be_files") or [])
+            files.extend(f.get("files") or [])
     else:
         files.extend((codemap_data.get("file_to_feature") or {}).keys())
         for m in (codemap_data.get("modules") or {}).values():
             files.extend(m.get("files") or [])
+        for f in (codemap_data.get("features") or {}).values():
+            files.extend(f.get("files") or [])
         if codemap_data.get("repo"):
             repo_paths.append(Path(codemap_data["repo"]))
 
@@ -137,6 +143,8 @@ def _detect_tech_stack(codemap_data: dict[str, Any]) -> list[str]:
             _add("Ruby")
         if (rp / "composer.json").is_file():
             _add("PHP")
+        if (rp / "prisma" / "schema.prisma").is_file():
+            _add("Prisma")
 
     return stack
 

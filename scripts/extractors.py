@@ -1043,7 +1043,7 @@ def _extract_python_ast_routes(
                     handler = _expr_handler_name(node.args[1])
                     if raw_pfx and handler:
                         _emit_py_endpoint(obj_name, ["ANY"], "/" + raw_pfx, handler, "DRF ViewSet", [], node.lineno)
-            # Tornado Application([(r"/items/([0-9]+)", ItemHandler), ...])
+            # Tornado Application([(r"/items/([0-9]+)", ItemHandler), ...]) and URLSpec(r"/...", Handler)
             fn_name = _expr_handler_name(node.func)
             if fn_name == "Application" and node.args and isinstance(node.args[0], (ast.List, ast.Tuple)):
                 for elt in node.args[0].elts:
@@ -1052,6 +1052,11 @@ def _extract_python_ast_routes(
                         handler = _expr_handler_name(elt.elts[1])
                         if raw_p.startswith("/") and handler:
                             _emit_py_endpoint("", ["ANY"], raw_p, handler, "Tornado handler", [], elt.lineno)
+            elif fn_name == "URLSpec" and len(node.args) >= 2:
+                raw_p = _const_str(node.args[0]).lstrip("^").rstrip("$")
+                handler = _expr_handler_name(node.args[1])
+                if raw_p.startswith("/") and handler:
+                    _emit_py_endpoint("", ["ANY"], raw_p, handler, "Tornado URLSpec", [], node.lineno)
 
         # 4. Django urlpatterns = [path("orders/<int:id>/", views.order_detail), re_path(...)]
         elif isinstance(node, ast.Assign):
@@ -1723,7 +1728,7 @@ def _extract_php_routes(text: str) -> list[dict[str, Any]]:
 
     # 3. Symfony PHP 8 attributes: `#[Route('/orders', methods: ['GET', 'POST'])] public function list()`
     for sm in re.finditer(
-        r"#\[Route\s*\(\s*[\"']([^\"']+)[\"']([^]]*)\)\]\s*(?:#\[[^\]]*\]\s*)*(?:public\s+)?(?:static\s+)?function\s+([a-zA-Z_]\w*)\s*\(",
+        r"#\[Route\s*\(\s*[\"']([^\"']+)[\"']([^)]*)\)\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:public\s+)?(?:static\s+)?function\s+([a-zA-Z_]\w*)\s*\(",
         text,
         re.S,
     ):
@@ -1765,7 +1770,7 @@ def _extract_csharp_routes(text: str) -> tuple[list[dict[str, Any]], set[str]]:
 
     # 1. Controller class-level `[Route("api/[controller]")]` + `[HttpGet("...")]`
     cls_re = re.compile(
-        r"(?:\[[^\]]+\]\s*)*\b(?:public|internal)\s+(?:sealed\s+|abstract\s+|partial\s+)*class\s+([A-Za-z_]\w*)[^{]*\{",
+        r"(?:\[(?:[^\[\]]|\[[^\[\]]*\])+\]\s*)*\b(?:public|internal)\s+(?:sealed\s+|abstract\s+|partial\s+)*class\s+([A-Za-z_]\w*)[^{]*\{",
         re.S,
     )
     for cm in cls_re.finditer(text):
@@ -1855,7 +1860,7 @@ def _extract_graphql_entries(rel_file: str, text: str, suffix: str) -> list[dict
 
     if suffix in (".ts", ".js", ".mjs", ".cjs"):
         for m in re.finditer(
-            r"@(Query|Mutation|Subscription)\s*\([^)]*\)(?:\s*@[A-Za-z0-9_]+\([^)]*\))*\s*(?:public\s+)?(?:async\s+)?([a-zA-Z_]\w*)\s*\(",
+            r"@(Query|Mutation|Subscription)\s*\((?:[^()]|\([^()]*\))*\)(?:\s*@[A-Za-z0-9_]+\((?:[^()]|\([^()]*\))*\))*\s*(?:public\s+)?(?:async\s+)?([a-zA-Z_]\w*)\s*\(",
             text,
             re.S,
         ):

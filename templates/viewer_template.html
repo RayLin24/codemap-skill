@@ -3712,10 +3712,11 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       });
       (f.be_jobs || []).forEach(job => {
         const p = job.full_path || job.path || job.handler || "";
+        const hPart = job.handler && job.handler !== p ? ` · ${job.handler}` : "";
         items.push({
           kind: "任务", badge: "tag-purple",
           title: `${job.method || "JOB"} ${p}`,
-          sub: `${f.zh_name || f.key} · ${job.file || ""}:${job.line || 0}`,
+          sub: `${f.zh_name || f.key}${hPart} · ${job.file || ""}:${job.line || 0}`,
           hay: `job cron ${job.method || ""} ${p} ${job.handler || ""} ${f.key}`,
           action: () => navigate(`feature:${f.key}`, "chains"),
         });
