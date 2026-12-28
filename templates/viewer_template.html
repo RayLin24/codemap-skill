@@ -1240,16 +1240,25 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
 (function() {
   const DATA = window.__CODEMAP_DATA__;
   const PIN_STORAGE_KEY = "codemap_pinned_" + String(DATA.title || DATA.primary_repo || "default").slice(0, 60);
+  // file:// and locked-down browsers throw SecurityError on localStorage.
+  function storageGet(key) {
+    try { return localStorage.getItem(key); }
+    catch (_) { return null; }
+  }
+  function storageSet(key, value) {
+    try { localStorage.setItem(key, value); }
+    catch (_) { return; }
+  }
   function loadPinnedSet() {
     try {
-      const raw = JSON.parse(localStorage.getItem(PIN_STORAGE_KEY) || "[]");
+      const raw = JSON.parse(storageGet(PIN_STORAGE_KEY) || "[]");
       return new Set(Array.isArray(raw) ? raw.map(String) : []);
     } catch (_) {
       return new Set();
     }
   }
   function resolveInitialIde() {
-    const saved = localStorage.getItem("codemap_ide");
+    const saved = storageGet("codemap_ide");
     if (saved) return saved;
     const cfgIde = String(DATA.default_ide || "").trim().toLowerCase();
     if (!cfgIde) return "cursor";
@@ -1271,10 +1280,10 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     search: "",
     hideNoise: true,
     drawerOpen: false,
-    flowLayout: localStorage.getItem("codemap_flow_layout") || "grid", // "grid" | "rail"
-    density: localStorage.getItem("codemap_density") || "comfortable", // "comfortable" | "compact"
+    flowLayout: storageGet("codemap_flow_layout") || "grid", // "grid" | "rail"
+    density: storageGet("codemap_density") || "comfortable", // "comfortable" | "compact"
     ide: resolveInitialIde(),
-    theme: location.hash.includes("theme=dark") ? "dark" : (localStorage.getItem("codemap_theme") || "light"),
+    theme: location.hash.includes("theme=dark") ? "dark" : (storageGet("codemap_theme") || "light"),
   };
 
   function togglePin(fkey) {
@@ -1282,9 +1291,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     const adding = !state.pinned.has(fkey);
     if (adding) state.pinned.add(fkey);
     else state.pinned.delete(fkey);
-    try {
-      localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify([...state.pinned]));
-    } catch (_) {}
+    storageSet(PIN_STORAGE_KEY, JSON.stringify([...state.pinned]));
     showToast(adding ? "已收藏该模块" : "已取消收藏");
     renderAll();
   }
@@ -1421,10 +1428,19 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
     if (/^[A-Za-z]:[\\/]/.test(relFile) || relFile.startsWith("/")) return relFile.replace(/\\/g, "/");
     let root = DATA.primary_repo || "";
     if (DATA.mode === "fullstack") {
-      if (repoHint === "fe" || repoHint === "web" || relFile.startsWith("src/")) root = DATA.fe_repo || root;
+      // An explicit backend/frontend hint wins over the src/ filename heuristic.
+      // Spring `src/main/java` layouts are not frontend files.
+      if (repoHint === "be" || repoHint === "backend") root = DATA.be_repo || root;
+      else if (repoHint === "fe" || repoHint === "web" || repoHint === "frontend") root = DATA.fe_repo || root;
+      else if (relFile.startsWith("src/")) root = DATA.fe_repo || root;
       else root = DATA.be_repo || root;
     }
     return root.replace(/\\/g, "/").replace(/\/$/, "") + "/" + relFile.replace(/^\/+/, "");
+  }
+
+  function encodeFilePath(full) {
+    // Keep slashes and Windows drive colons; encode spaces, '#', '?', and non-ASCII.
+    return encodeURI(full).replace(/[#?]/g, function (ch) { return encodeURIComponent(ch); });
   }
 
   const JETBRAINS_SCHEMES = new Set(["pycharm", "webstorm", "idea", "goland", "rider", "rustrover", "phpstorm", "rubymine"]);
@@ -1432,7 +1448,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
   function ideHref(relFile, line, repoHint) {
     const full = absPath(relFile, repoHint);
     const ln = line ? Number(line) : 1;
-    if (state.ide === "vscode") return `vscode://file/${full}:${ln}`;
+    if (state.ide === "vscode") return `vscode://file/${encodeFilePath(full)}:${ln}`;
     if (state.ide === "antigravity") return `antigravity://file/${full}:${ln}`;
     if (JETBRAINS_SCHEMES.has(state.ide)) return `${state.ide}://open?file=${encodeURIComponent(full)}&line=${ln}`;
     if (state.ide === "jetbrains-auto") {
@@ -1449,7 +1465,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
       return `${scheme}://open?file=${encodeURIComponent(full)}&line=${ln}`;
     }
     if (state.ide === "copy") return "#copy";
-    return `cursor://file/${full}:${ln}`;
+    return `cursor://file/${encodeFilePath(full)}:${ln}`;
   }
 
   function codeChip(file, line, symbol, repoHint) {
@@ -3554,7 +3570,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
         const next = btn.dataset.flowLayout;
         if (next === state.flowLayout) return;
         state.flowLayout = next;
-        localStorage.setItem("codemap_flow_layout", next);
+        storageSet("codemap_flow_layout", next);
         renderAll();
       });
     });
@@ -3855,7 +3871,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
   if (densityBtn) {
     densityBtn.addEventListener("click", () => {
       state.density = state.density === "compact" ? "comfortable" : "compact";
-      localStorage.setItem("codemap_density", state.density);
+      storageSet("codemap_density", state.density);
       applyDensity();
       showToast(state.density === "compact" ? "已切换为紧凑阅读模式" : "已切换为舒适阅读模式");
     });
@@ -3865,7 +3881,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
   ideSel.value = state.ide;
   ideSel.addEventListener("change", e => {
     state.ide = e.target.value;
-    localStorage.setItem("codemap_ide", state.ide);
+    storageSet("codemap_ide", state.ide);
     renderAll();
     showToast("已切换代码跳转方式：" + e.target.options[e.target.selectedIndex].text);
   });
@@ -3916,7 +3932,7 @@ window.__CODEMAP_DATA__ = __CODEMAP_JSON__;
 
   document.getElementById("themeBtn").addEventListener("click", () => {
     state.theme = state.theme === "dark" ? "light" : "dark";
-    localStorage.setItem("codemap_theme", state.theme);
+    storageSet("codemap_theme", state.theme);
     applyTheme();
     renderAll();
   });

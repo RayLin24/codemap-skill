@@ -570,16 +570,90 @@ def _looks_like_frontend_dir(d: Path) -> bool:
     return not re.search(r"(-api|-backend|-server|^api$|^backend$|^server$)", d.name.lower())
 
 
+def _sorted_child_dirs(parent: Path) -> list[Path]:
+    try:
+        kids = list(parent.iterdir())
+    except OSError:
+        return []
+    dirs = [d for d in kids if d.is_dir() and not d.name.startswith(".")]
+    dirs.sort(key=lambda d: d.name.lower())
+    return dirs
+
+
+def _shares_stem(name: str, stem: str) -> bool:
+    if not stem:
+        return False
+    return name == stem or name.startswith(stem + "-") or name.startswith(stem + "_")
+
+
+def _pick_counterpart(
+    siblings: list[Path],
+    stem: str,
+    accept: Any,
+    name_re: re.Pattern[str],
+) -> Path | None:
+    """Prefer a same-stem sibling. A generic name match is used only when unique."""
+    ranked: list[tuple[int, str, Path]] = []
+    for sib in siblings:
+        if not accept(sib):
+            continue
+        sn = sib.name.lower()
+        named = bool(name_re.search(sn))
+        same = _shares_stem(sn, stem)
+        if same and named:
+            ranked.append((0, sn, sib))
+        elif same:
+            ranked.append((1, sn, sib))
+        elif named:
+            ranked.append((2, sn, sib))
+    if not ranked:
+        return None
+    best = min(rank for rank, _sn, _sib in ranked)
+    top = [sib for rank, _sn, sib in ranked if rank == best]
+    if best == 2 and len(top) != 1:
+        return None
+    top.sort(key=lambda p: p.name.lower())
+    return top[0]
+
+
+def _pair_named_trees(frontends: list[Path], backends: list[Path]) -> tuple[Path, Path] | None:
+    matches: list[tuple[Path, Path]] = []
+    for fe in frontends:
+        fe_stem = re.sub(r"(-web|-frontend|-ui|-admin)$", "", fe.name.lower())
+        for be in backends:
+            be_stem = re.sub(r"(-api|-backend|-server)$", "", be.name.lower())
+            if fe_stem and fe_stem == be_stem:
+                matches.append((fe, be))
+    if matches:
+        matches.sort(key=lambda pair: (pair[0].name.lower(), pair[1].name.lower()))
+        fe, be = matches[0]
+        return fe.resolve(), be.resolve()
+    if len(frontends) == 1 and len(backends) == 1:
+        return frontends[0].resolve(), backends[0].resolve()
+    return None
+
+
+_FE_NAME_RE = re.compile(r"(-web|-frontend|-ui|-admin|^frontend$|^web$)")
+_BE_NAME_RE = re.compile(r"(-api|-backend|-server|^api$|^backend$|^server$)")
+
+
 def detect_sibling_pair(repo: Path) -> tuple[Path | None, Path | None]:
     """Auto-detect paired (frontend_repo, backend_repo) in same workspace, monorepo apps/, or parent dir."""
     name = repo.name.lower()
 
     def _pair_under(container: Path) -> tuple[Path | None, Path | None]:
-        subdirs = [d for d in container.iterdir() if d.is_dir() and not d.name.startswith(".")]
-        fe_sub = next((d for d in subdirs if re.search(r"(-web|-frontend|-ui|-admin|^frontend$|^web$)", d.name.lower()) and _looks_like_frontend_dir(d)), None)
-        be_sub = next((d for d in subdirs if d != fe_sub and re.search(r"(-api|-backend|-server|^api$|^backend$|^server$)", d.name.lower()) and _looks_like_backend_dir(d)), None)
-        if fe_sub and be_sub:
-            return fe_sub.resolve(), be_sub.resolve()
+        subdirs = _sorted_child_dirs(container)
+        frontends = [
+            d for d in subdirs
+            if _FE_NAME_RE.search(d.name.lower()) and _looks_like_frontend_dir(d)
+        ]
+        backends = [
+            d for d in subdirs
+            if _BE_NAME_RE.search(d.name.lower()) and _looks_like_backend_dir(d)
+        ]
+        paired = _pair_named_trees(frontends, backends)
+        if paired:
+            return paired
         return None, None
 
     # Case 1: repo itself is a parent workspace or monorepo (including apps/ or packages/)
@@ -593,33 +667,61 @@ def detect_sibling_pair(repo: Path) -> tuple[Path | None, Path | None]:
             if fe_sub and be_sub:
                 return fe_sub, be_sub
 
-    # Case 2: repo is inside a parent directory alongside its sibling
+    # Case 2: repo is inside a parent directory alongside its sibling.
+    # Same-stem wins over an unrelated ``-web`` / ``-api`` directory.
     parent = repo.parent
     if not parent.is_dir():
         return None, None
-    siblings = [d for d in parent.iterdir() if d.is_dir() and d.resolve() != repo.resolve() and not d.name.startswith(".")]
+    siblings = [d for d in _sorted_child_dirs(parent) if d.resolve() != repo.resolve()]
 
     is_fe = _looks_like_frontend_dir(repo)
     is_be = _looks_like_backend_dir(repo)
 
     if is_be and not is_fe:
         stem = re.sub(r"(-api|-backend|-server)$", "", name)
-        for sib in siblings:
-            sn = sib.name.lower()
-            if _looks_like_frontend_dir(sib) and (
-                (stem and sn.startswith(stem)) or re.search(r"(-web|-frontend|-ui|-admin|^web$|^frontend$)", sn)
-            ):
-                return sib.resolve(), repo.resolve()
+        sib = _pick_counterpart(siblings, stem, _looks_like_frontend_dir, _FE_NAME_RE)
+        if sib:
+            return sib.resolve(), repo.resolve()
     elif is_fe and not is_be:
         stem = re.sub(r"(-web|-frontend|-ui|-admin)$", "", name)
-        for sib in siblings:
-            sn = sib.name.lower()
-            if _looks_like_backend_dir(sib) and (
-                (stem and sn.startswith(stem)) or re.search(r"(-api|-backend|-server|^api$|^backend$|^server$)", sn)
-            ):
-                return repo.resolve(), sib.resolve()
+        sib = _pick_counterpart(siblings, stem, _looks_like_backend_dir, _BE_NAME_RE)
+        if sib:
+            return repo.resolve(), sib.resolve()
 
     return None, None
+
+
+def symbol_label(label: str) -> str:
+    """Normalize a graph symbol the same way ghost pruning and lookups do."""
+    return (label or "").strip().rstrip("()").lstrip(".")
+
+
+def is_ghost_cross_file_call(
+    relation: str,
+    source_file: str,
+    target_file: str,
+    target_label: str,
+    confidence: str | None,
+    import_reach: dict[str, set[str]],
+) -> bool:
+    """True when a cross-file call should be dropped (shared by analyze and impact).
+
+    Same-directory package calls stay for Java/Kotlin/Go/C#/Rust/PHP. Ambiguous
+    names compare after stripping a leading ``.`` so ``.get`` matches ``get``.
+    Cross-directory EXTRACTED calls without an import path are pruned.
+    """
+    if relation not in CALL_RELATIONS or not source_file or not target_file or source_file == target_file:
+        return False
+    label = symbol_label(target_label)
+    same_dir = Path(source_file).parent == Path(target_file).parent
+    has_import = target_file in import_reach.get(source_file, set())
+    is_same_pkg = _is_same_package_call(source_file, target_file)
+    if has_import or is_same_pkg:
+        return False
+    conf = (confidence or "EXTRACTED").upper()
+    if conf == "INFERRED" or label in AMBIGUOUS_FUNC_NAMES or not same_dir:
+        return True
+    return False
 
 
 def _build_import_reachability(
@@ -810,7 +912,7 @@ def analyze_single_repo(
     modules = [m for r in roots for m in split_modules(in_roots, r, max_files)]
 
     # Deep framework metadata extraction
-    meta = extract_repo_metadata(repo, in_roots, roots)
+    meta = extract_repo_metadata(repo, in_roots, roots, excludes=excludes)
     entries_by_file: dict[str, list[dict[str, Any]]] = meta["entries"]
     file_tables: dict[str, dict[str, list[str]]] = meta["file_tables"]
     file_externals: dict[str, list[str]] = meta["file_externals"]
@@ -858,18 +960,10 @@ def analyze_single_repo(
             continue
         sf = (s.get("source_file") or "").replace("\\", "/")
         tf = (t.get("source_file") or "").replace("\\", "/")
-        conf = (e.get("confidence") or "EXTRACTED").upper()
 
-        if rel in CALL_RELATIONS and sf and tf and sf != tf:
-            t_lbl = (t.get("label") or "").strip().rstrip("()").lstrip(".")
-            same_dir = Path(sf).parent == Path(tf).parent
-            has_import = tf in import_reach.get(sf, set())
-            is_same_pkg = _is_same_package_call(sf, tf)
-            if not has_import and not is_same_pkg:
-                # Reject inferred or ambiguous cross-file calls without import path
-                if conf == "INFERRED" or t_lbl in AMBIGUOUS_FUNC_NAMES or not same_dir:
-                    pruned_ghost_count += 1
-                    continue
+        if is_ghost_cross_file_call(rel or "", sf, tf, t.get("label") or "", e.get("confidence"), import_reach):
+            pruned_ghost_count += 1
+            continue
         clean_links.append(e)
 
     # Build directed call adjacency (symbol -> list of target symbol ids) + Java Impl bridging
@@ -1584,7 +1678,16 @@ def link_fullstack_repos(
         be_stat = be_data["features"].get(be_key) if be_key else None
         unified_key = be_key or fe_key
         if unified_key in feature_pairs:
-            unified_key = f"{unified_key}_fe"
+            # A second frontend sharing this backend used `{key}_fe`. Further
+            # collisions need a new suffix or the previous feature is overwritten.
+            base_key = unified_key
+            n = 1
+            while True:
+                candidate = f"{base_key}_fe" if n == 1 else f"{base_key}_fe{n}"
+                if candidate not in feature_pairs:
+                    unified_key = candidate
+                    break
+                n += 1
 
         links_here = [
             lk for lk in dedup_links
@@ -1669,6 +1772,111 @@ def link_fullstack_repos(
     return result
 
 
+def _repo_block_for_graph(graph_dir: Path, codemap_data: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the analyze_single_repo block that owns ``graph_dir``."""
+    try:
+        wanted = graph_dir.resolve()
+    except OSError:
+        wanted = graph_dir
+    if codemap_data.get("mode") == "fullstack":
+        for side in ("backend", "frontend"):
+            block = codemap_data.get(side) or {}
+            raw = block.get("graph_dir")
+            if not raw:
+                continue
+            try:
+                if Path(str(raw)).resolve() == wanted:
+                    return block
+            except OSError:
+                if str(raw) == str(graph_dir):
+                    return block
+        return None
+    raw = codemap_data.get("graph_dir")
+    if raw:
+        try:
+            if Path(str(raw)).resolve() == wanted:
+                return codemap_data
+        except OSError:
+            if str(raw) == str(graph_dir):
+                return codemap_data
+    if codemap_data.get("repo"):
+        return codemap_data
+    return None
+
+
+def _add_framework_impact_edges(
+    graph_dir: Path,
+    codemap_data: dict[str, Any],
+    nodes: dict[str, dict[str, Any]],
+    clean_calls: list[dict[str, Any]],
+    import_reach: dict[str, set[str]],
+    rev: dict[str, list[tuple[str, str]]],
+) -> None:
+    """Add reverse FastAPI Depends and Java implements_bridge edges for impact queries."""
+    block = _repo_block_for_graph(graph_dir, codemap_data)
+    if not block or not block.get("repo"):
+        return
+    repo = Path(str(block["repo"]))
+    if not repo.is_dir():
+        return
+    code_files = sorted(
+        {
+            (n.get("source_file") or "").replace("\\", "/")
+            for n in nodes.values()
+            if n.get("source_file") and CODE_SUFFIX.search(n.get("source_file") or "")
+        }
+    )
+    roots = detect_roots(code_files)
+    in_roots = [f for f in code_files if any(not r or f.startswith(r + "/") for r in roots)]
+    in_roots_set = set(in_roots)
+    symbol_lookup: dict[tuple[str, str], str] = {}
+    for nid, n in nodes.items():
+        sf = (n.get("source_file") or "").replace("\\", "/")
+        if sf not in in_roots_set or is_file_node(n) or n.get("file_type") == "concept":
+            continue
+        symbol_lookup[(sf, symbol_label(n.get("label") or ""))] = nid
+    try:
+        meta = extract_repo_metadata(repo, in_roots, roots, excludes=list(block.get("excludes") or []))
+    except OSError:
+        return
+
+    java_impl_map: dict[str, list[dict[str, str]]] = meta.get("java_impl_map") or {}
+    java_iface_file_to_impls: dict[str, list[str]] = defaultdict(list)
+    for src, classes in (meta.get("java_classes_by_file") or {}).items():
+        for cls in classes:
+            if cls.get("kind") == "interface" and cls.get("name") in java_impl_map:
+                for impl in java_impl_map[cls["name"]]:
+                    java_iface_file_to_impls[src].append(impl["file"])
+
+    for edge in clean_calls:
+        source = nodes.get(edge["source"])
+        target = nodes.get(edge["target"])
+        if not source or not target:
+            continue
+        sf = (source.get("source_file") or "").replace("\\", "/")
+        tf = (target.get("source_file") or "").replace("\\", "/")
+        if sf not in in_roots_set or tf not in in_roots_set:
+            continue
+        if tf not in java_iface_file_to_impls:
+            continue
+        label = symbol_label(target.get("label") or "")
+        for impl_file in java_iface_file_to_impls[tf]:
+            impl_nid = symbol_lookup.get((impl_file, label))
+            if impl_nid and impl_nid != edge["target"]:
+                rev[impl_nid].append((edge["target"], "implements_bridge"))
+
+    for sf, handler, dep_name in meta.get("depends_edges") or []:
+        handler_id = symbol_lookup.get((sf, symbol_label(handler)))
+        dep_short = symbol_label(dep_name.rsplit(".", 1)[-1])
+        if not handler_id:
+            continue
+        for cand_file in [sf, *import_reach.get(sf, set())]:
+            dep_id = symbol_lookup.get((cand_file, dep_short))
+            if dep_id and dep_id != handler_id:
+                rev[dep_id].append((handler_id, "depends"))
+                break
+
+
 def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any], depth: int = 4) -> dict[str, Any]:
     """Reverse-trace who calls symbol_query up to top-level APIs, Jobs, GraphQL ops, and Frontend Pages."""
     graph = json.loads((graph_dir / "graph.json").read_text(encoding="utf-8"))
@@ -1680,7 +1888,7 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
     q_low = symbol_query.lower()
     seeds: list[str] = []
     for nid, n in nodes.items():
-        lbl = (n.get("label") or "").strip().rstrip("()")
+        lbl = symbol_label(n.get("label") or "")
         sf = (n.get("source_file") or "").replace("\\", "/")
         if "::" in symbol_query:
             fpart, spart = symbol_query.split("::", 1)
@@ -1689,8 +1897,10 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
         elif lbl.lower() == q_low or sf.lower().endswith(q_low):
             seeds.append(nid)
 
-    # Reverse adjacency on pruned calls & imports
+    # Reverse adjacency uses the same ghost-edge rules as analyze_single_repo,
+    # then adds Java implements_bridge and FastAPI Depends edges.
     rev: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    clean_calls: list[dict[str, Any]] = []
     for e in links:
         rel = e.get("relation")
         if rel not in DEP_RELATIONS:
@@ -1700,11 +1910,13 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
             continue
         sf = (s.get("source_file") or "").replace("\\", "/")
         tf = (t.get("source_file") or "").replace("\\", "/")
-        is_same_pkg = _is_same_package_call(sf, tf)
-        if rel in CALL_RELATIONS and sf and tf and sf != tf and not is_same_pkg and tf not in import_reach.get(sf, set()):
-            if (e.get("confidence") or "").upper() == "INFERRED" or (t.get("label") or "").strip().rstrip("()") in AMBIGUOUS_FUNC_NAMES:
-                continue
+        if is_ghost_cross_file_call(rel or "", sf, tf, t.get("label") or "", e.get("confidence"), import_reach):
+            continue
         rev[e["target"]].append((e["source"], rel))
+        if rel in CALL_RELATIONS:
+            clean_calls.append(e)
+
+    _add_framework_impact_edges(graph_dir, codemap_data, nodes, clean_calls, import_reach, rev)
 
     visited: dict[str, int] = {}
     q = deque((sid, 0) for sid in seeds)
@@ -1733,7 +1945,7 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
                     {
                         "depth": d + 1,
                         "relation": rel,
-                        "symbol": (nn.get("label") or "").strip().rstrip("()"),
+                        "symbol": symbol_label(nn.get("label") or ""),
                         "file": sf,
                         "line": str(nn.get("source_location") or "").lstrip("L"),
                     }
@@ -1749,13 +1961,14 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
     impacted_pages: list[dict[str, Any]] = []
     impacted_tables: dict[str, set[str]] = defaultdict(set)
     impacted_handlers_by_file: dict[str, set[str]] = defaultdict(set)
+    handler_relations = CALL_RELATIONS | {"depends", "implements_bridge"}
     for sy in impacted_symbols:
-        if sy["relation"] in CALL_RELATIONS and sy["file"] and sy["symbol"]:
+        if sy["relation"] in handler_relations and sy["file"] and sy["symbol"]:
             impacted_handlers_by_file[sy["file"]].add(sy["symbol"])
     for sid in seeds:
         sn = nodes[sid]
         ssf = (sn.get("source_file") or "").replace("\\", "/")
-        slbl = (sn.get("label") or "").strip().rstrip("()")
+        slbl = symbol_label(sn.get("label") or "")
         if ssf and slbl:
             impacted_handlers_by_file[ssf].add(slbl)
 
@@ -1827,7 +2040,7 @@ def query_impact(graph_dir: Path, symbol_query: str, codemap_data: dict[str, Any
         "seed_count": len(seeds),
         "seeds": [
             {
-                "symbol": (nodes[s].get("label") or "").strip().rstrip("()"),
+                "symbol": symbol_label(nodes[s].get("label") or ""),
                 "file": (nodes[s].get("source_file") or "").replace("\\", "/"),
                 "line": str(nodes[s].get("source_location") or "").lstrip("L"),
             }
