@@ -17,6 +17,8 @@ Supports:
 from __future__ import annotations
 
 import ast
+import fnmatch
+import os
 import posixpath
 import re
 from collections import defaultdict
@@ -244,6 +246,133 @@ def join_url_path(parent: str, child: str) -> str:
     if not c:
         return p if p.startswith("/") else "/" + p
     return (p if p.startswith("/") else "/" + p).rstrip("/") + "/" + c.lstrip("/")
+
+
+def _chain_prefix(*parts: str) -> str:
+    """Join URL prefixes, skipping empty pieces so '' + '' does not become '/'."""
+    out = ""
+    for part in parts:
+        if not part:
+            continue
+        out = join_url_path(out, part) if out else (part if str(part).startswith("/") else "/" + str(part))
+    return out
+
+
+# Directories MyBatis XML discovery never needs to enter. User --exclude
+# patterns are applied on top of this list; directory symlinks are not followed.
+_TREE_SKIP_DIRS = {"target", "build", "node_modules", ".git", ".idea", ".codemap"}
+
+
+def _glob_match_parts(path_parts: list[str], pat_parts: list[str]) -> bool:
+    """Match posix path segments against a glob that understands ``**``."""
+    if not pat_parts:
+        return not path_parts
+    head, rest = pat_parts[0], pat_parts[1:]
+    if head == "**":
+        if _glob_match_parts(path_parts, rest):
+            return True
+        if path_parts and _glob_match_parts(path_parts[1:], pat_parts):
+            return True
+        return False
+    if not path_parts:
+        return False
+    if fnmatch.fnmatchcase(path_parts[0], head):
+        return _glob_match_parts(path_parts[1:], rest)
+    return False
+
+
+def _path_under_base(rel_dir: str, base: str) -> bool:
+    if rel_dir == base or fnmatch.fnmatchcase(rel_dir, base):
+        return True
+    base_parts = [p for p in base.split("/") if p]
+    rel_parts = [p for p in rel_dir.split("/") if p]
+    if len(rel_parts) < len(base_parts):
+        return False
+    return all(fnmatch.fnmatchcase(r, b) for r, b in zip(rel_parts, base_parts, strict=False))
+
+
+def directory_is_excluded(rel_dir: str, patterns: list[str]) -> bool:
+    """True when an exclude pattern covers this whole directory tree."""
+    rel_dir = rel_dir.replace("\\", "/").strip("/")
+    if not rel_dir:
+        return False
+    parts = rel_dir.split("/")
+    if any(seg in _TREE_SKIP_DIRS for seg in parts):
+        return True
+    for raw in patterns:
+        p = raw.replace("\\", "/").strip("/")
+        if not p:
+            continue
+        if p.endswith("/**"):
+            base = p[:-3]
+            if not base:
+                continue
+            if base.startswith("**/"):
+                seg = base[3:]
+                if seg and any(fnmatch.fnmatchcase(part, seg) for part in parts):
+                    return True
+            elif _path_under_base(rel_dir, base):
+                return True
+        elif not any(c in p for c in "*?["):
+            if rel_dir == p or rel_dir.startswith(p + "/") or p in parts:
+                return True
+    return False
+
+
+def path_is_excluded(rel: str, patterns: list[str]) -> bool:
+    """True when a repo-relative path matches a glob exclude or a skipped directory."""
+    rel = rel.replace("\\", "/").strip("/")
+    if not rel:
+        return False
+    parts = rel.split("/")
+    if any(seg in _TREE_SKIP_DIRS for seg in parts):
+        return True
+    parent = "/".join(parts[:-1])
+    if parent and directory_is_excluded(parent, patterns):
+        return True
+    for raw in patterns:
+        p = raw.replace("\\", "/").strip("/")
+        if not p:
+            continue
+        if _glob_match_parts(parts, [seg for seg in p.split("/") if seg]):
+            return True
+    return False
+
+
+def _iter_xml_files(repo: Path, excludes: list[str]):
+    """Yield ``(rel_posix, path)`` for XML files without following directory symlinks."""
+    try:
+        walker = os.walk(repo, followlinks=False)
+    except OSError:
+        return
+    for dirpath, dirnames, filenames in walker:
+        kept: list[str] = []
+        base = Path(dirpath)
+        for name in dirnames:
+            full = base / name
+            if name in _TREE_SKIP_DIRS or full.is_symlink():
+                continue
+            try:
+                rel = full.relative_to(repo).as_posix()
+            except ValueError:
+                continue
+            if directory_is_excluded(rel, excludes):
+                continue
+            kept.append(name)
+        dirnames[:] = kept
+        for name in filenames:
+            if not name.lower().endswith(".xml"):
+                continue
+            full = base / name
+            if full.is_symlink():
+                continue
+            try:
+                rel = full.relative_to(repo).as_posix()
+            except ValueError:
+                continue
+            if path_is_excluded(rel, excludes):
+                continue
+            yield rel, full
 
 
 def _is_valid_table(name: str) -> bool:
@@ -765,21 +894,30 @@ def _extract_python_ast_routes(
         return found_entries, found_depends, found_statuses
 
     # 1. Discover APIRouter / Blueprint / FastAPI variables: var -> (prefix, tags)
+    # Supports both ``router = APIRouter(...)`` and annotated ``router: APIRouter = APIRouter(...)``.
     routers: dict[str, tuple[str, list[str]]] = {}
     default_prefix = ""
     default_tags: list[str] = []
     for node in ast.walk(tree):
+        assign_targets: list[ast.Name] = []
+        assign_value: ast.Call | None = None
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-            fn = node.value.func
+            assign_targets = [t for t in node.targets if isinstance(t, ast.Name)]
+            assign_value = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and isinstance(node.value, ast.Call):
+            assign_targets = [node.target]
+            assign_value = node.value
+        if assign_value is not None and assign_targets:
+            fn = assign_value.func
             fn_name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
             if fn_name in ("APIRouter", "Blueprint", "FastAPI"):
                 pfx = ""
                 tags: list[str] = []
-                if fn_name == "APIRouter" and node.value.args:
-                    cand = _const_str(node.value.args[0])
+                if fn_name == "APIRouter" and assign_value.args:
+                    cand = _const_str(assign_value.args[0])
                     if cand.startswith("/"):
                         pfx = cand
-                for kw in node.value.keywords:
+                for kw in assign_value.keywords:
                     if kw.arg in ("prefix", "url_prefix", "root_path"):
                         pfx = _const_str(kw.value) or pfx
                     elif kw.arg == "tags":
@@ -788,9 +926,8 @@ def _extract_python_ast_routes(
                     default_prefix = pfx
                 if not default_tags and tags:
                     default_tags = tags
-                for tgt in node.targets:
-                    if isinstance(tgt, ast.Name):
-                        routers[tgt.id] = (pfx, tags)
+                for assigned in assign_targets:
+                    routers[assigned.id] = (pfx, tags)
 
         # Extract Enum status values, STATUS_* constants (Assign & AnnAssign), and Literal[...] aliases
         if isinstance(node, ast.Assign):
@@ -829,7 +966,13 @@ def _extract_python_ast_routes(
         ep_tags: list[str],
         lineno: int,
     ) -> None:
-        pfx, r_tags = routers.get(obj_name, (default_prefix, default_tags))
+        if obj_name in routers:
+            pfx, r_tags = routers[obj_name]
+        elif obj_name == "app":
+            # Keep ``@app.get("/health")`` isolated from another router's prefix.
+            pfx, r_tags = "", []
+        else:
+            pfx, r_tags = routers.get(obj_name, (default_prefix, default_tags))
         ep_path = join_url_path(pfx, sub_path)
         mounted_path = join_url_path(mount_prefix, ep_path) if mount_prefix else ep_path
         full_path = join_url_path(api_global_prefix, mounted_path) if api_global_prefix else mounted_path
@@ -1096,33 +1239,136 @@ def _extract_python_ast_routes(
     return found_entries, found_depends, found_statuses
 
 
+def _assigned_names(node: ast.AST) -> list[tuple[str, ast.AST | None]]:
+    """Names bound by ``Assign`` or annotated ``AnnAssign`` (``router: APIRouter = ...``)."""
+    if isinstance(node, ast.Assign):
+        return [(t.id, node.value) for t in node.targets if isinstance(t, ast.Name)]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return [(node.target.id, node.value)]
+    return []
+
+
+def _call_name(node: ast.AST | None) -> str:
+    if not isinstance(node, ast.Call):
+        return ""
+    fn = node.func
+    if isinstance(fn, ast.Name):
+        return fn.id
+    if isinstance(fn, ast.Attribute):
+        return fn.attr
+    return ""
+
+
+def _router_own_prefix(call: ast.Call) -> str:
+    fn_name = _call_name(call)
+    pfx = ""
+    if fn_name == "APIRouter" and call.args:
+        cand = _const_str(call.args[0])
+        if cand.startswith("/"):
+            pfx = cand
+    for kw in call.keywords:
+        if kw.arg in ("prefix", "url_prefix"):
+            pfx = _const_str(kw.value) or pfx
+    return pfx
+
+
+def _dotted_to_file(repo: Path, parts: list[str], known: set[str]) -> str | None:
+    if not parts:
+        return None
+    rel = "/".join(parts)
+    candidates = (f"{rel}.py", f"{rel}/__init__.py")
+    for cand in candidates:
+        if cand in known or (repo / cand).is_file():
+            return cand
+    for known_file in known:
+        for cand in candidates:
+            if known_file.endswith("/" + cand):
+                return known_file
+    return None
+
+
+def _module_parts(importer: str, module: str | None, level: int) -> list[str] | None:
+    if level:
+        pkg = [p for p in importer.replace("\\", "/").split("/") if p not in ("", ".")]
+        pkg = pkg[:-1]
+        up = level - 1
+        if up > len(pkg):
+            return None
+        if up:
+            pkg = pkg[:-up]
+        extra = [p for p in (module or "").split(".") if p]
+        return pkg + extra
+    if not module:
+        return None
+    return [p for p in module.split(".") if p]
+
+
+def _record_mount(mounts: dict[str, str], key: str, prefix: str) -> None:
+    if not key or not prefix:
+        return
+    prev = mounts.get(key, "")
+    if not prev or len(prefix) >= len(prev):
+        mounts[key] = prefix
+
+
 def _collect_py_router_mounts(repo: Path, files: list[str]) -> dict[str, str]:
-    """Scan Python entrypoint/router files for include_router(r, prefix=...) and Django include(...) mounts."""
+    """Scan Python files for include_router mounts, composing nested parent prefixes.
+
+    ``api.include_router(users.router, prefix="/v3")`` plus ``app.include_router(api)``
+    contributes the parent ``APIRouter(prefix="/api")`` so child routes resolve to
+    ``/api/v3/...`` rather than ``/v3/...``. Mounts without an include prefix are
+    kept so parent composition still runs.
+    """
     mounts: dict[str, str] = {}
-    mount_names = ("main.py", "app.py", "router.py", "api.py", "urls.py", "endpoints.py", "server.py", "__init__.py")
+    known = {f.replace("\\", "/") for f in files}
+    trees: dict[str, ast.AST] = {}
+    texts: dict[str, str] = {}
     for f in files:
-        if not f.endswith(".py"):
-            continue
-        if not (Path(f).name in mount_names or "routes/" in f or "routers/" in f):
+        rel = f.replace("\\", "/")
+        if not rel.endswith(".py"):
             continue
         try:
-            txt = (repo / f).read_text(encoding="utf-8", errors="replace")
+            txt = (repo / rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if "include_router" not in txt and "include(" not in txt:
+        texts[rel] = txt
+        if "include_router" not in txt and "include(" not in txt and "APIRouter" not in txt and "Blueprint" not in txt:
             continue
         try:
-            tree = ast.parse(txt, filename=f)
+            trees[rel] = ast.parse(txt, filename=rel)
         except SyntaxError:
             continue
 
-        # Map local import alias -> module stem / dotted path
+    own_prefix: dict[tuple[str, str], str] = {}
+    for rel, tree in trees.items():
+        for node in ast.walk(tree):
+            for name, value in _assigned_names(node):
+                if isinstance(value, ast.Call) and _call_name(value) in ("APIRouter", "Blueprint"):
+                    own_prefix[(rel, name)] = _router_own_prefix(value)
+
+    app_mounts: list[tuple[tuple[str, str], str]] = []
+    children: dict[tuple[str, str], list[tuple[tuple[str, str], str]]] = defaultdict(list)
+    unresolved_includes: list[tuple[str, str, str]] = []
+
+    for rel, tree in trees.items():
+        name_bindings: dict[str, tuple[str, str]] = {}
+        module_bindings: dict[str, str] = {}
         alias_to_mod: dict[str, str] = {}
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
+                parts = _module_parts(rel, node.module, node.level)
+                mod_file = _dotted_to_file(repo, parts, known) if parts else None
                 mod = (node.module or "").strip(".")
                 for alias in node.names:
+                    if alias.name == "*":
+                        continue
                     local = alias.asname or alias.name
+                    if parts:
+                        sub = _dotted_to_file(repo, parts + [alias.name], known)
+                        if sub:
+                            module_bindings[local] = sub
+                    if mod_file:
+                        name_bindings[local] = (mod_file, alias.name)
                     if mod and alias.name in ("router", "api_router", "bp", "blueprint"):
                         alias_to_mod[local] = mod.rsplit(".", 1)[-1]
                     elif mod:
@@ -1133,6 +1379,29 @@ def _collect_py_router_mounts(repo: Path, files: list[str]) -> dict[str, str]:
                 for alias in node.names:
                     local = alias.asname or alias.name.split(".")[0]
                     alias_to_mod[local] = alias.name
+                    parts = [p for p in alias.name.split(".") if p]
+                    mod_file = _dotted_to_file(repo, parts, known)
+                    if mod_file and (alias.asname or "." not in alias.name):
+                        module_bindings[alias.asname or alias.name] = mod_file
+
+        def resolve(
+            expr: ast.AST,
+            *,
+            _rel: str = rel,
+            _names: dict[str, tuple[str, str]] = name_bindings,
+            _mods: dict[str, str] = module_bindings,
+        ) -> tuple[str, str] | None:
+            if isinstance(expr, ast.Name):
+                if expr.id in _names:
+                    return _names[expr.id]
+                if (_rel, expr.id) in own_prefix:
+                    return (_rel, expr.id)
+                return None
+            if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+                bound = _mods.get(expr.value.id)
+                if bound:
+                    return (bound, expr.attr)
+            return None
 
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -1144,20 +1413,22 @@ def _collect_py_router_mounts(repo: Path, files: list[str]) -> dict[str, str]:
                 for kw in node.keywords:
                     if kw.arg == "prefix":
                         pfx = _const_str(kw.value)
-                if not pfx:
-                    continue
-                arg0 = node.args[0]
-                if isinstance(arg0, ast.Attribute) and isinstance(arg0.value, ast.Name):
-                    base_alias = arg0.value.id
-                    resolved = alias_to_mod.get(base_alias, base_alias)
-                    stem = resolved.rsplit(".", 1)[-1]
-                    mounts[stem] = pfx
-                    mounts[resolved.replace(".", "/")] = pfx
-                elif isinstance(arg0, ast.Name):
-                    resolved = alias_to_mod.get(arg0.id, arg0.id)
-                    stem = resolved.rsplit(".", 1)[-1]
-                    mounts[stem] = pfx
-                    mounts[resolved.replace(".", "/")] = pfx
+                child = resolve(node.args[0])
+                parent = resolve(fn.value) if isinstance(fn, ast.Attribute) else None
+                if child:
+                    if parent and parent in own_prefix:
+                        children[parent].append((child, pfx))
+                    else:
+                        app_mounts.append((child, pfx))
+                else:
+                    arg0 = node.args[0]
+                    resolved = ""
+                    if isinstance(arg0, ast.Attribute) and isinstance(arg0.value, ast.Name):
+                        resolved = alias_to_mod.get(arg0.value.id, arg0.value.id)
+                    elif isinstance(arg0, ast.Name):
+                        resolved = alias_to_mod.get(arg0.id, arg0.id)
+                    if resolved:
+                        unresolved_includes.append((resolved, pfx, rel))
             elif fname in ("path", "re_path") and len(node.args) >= 2:
                 raw_pfx = _const_str(node.args[0]).lstrip("^").rstrip("$")
                 if raw_pfx and isinstance(node.args[1], ast.Call) and _expr_handler_name(node.args[1].func) == "include":
@@ -1168,6 +1439,42 @@ def _collect_py_router_mounts(repo: Path, files: list[str]) -> dict[str, str]:
                             clean_pfx = "/" + raw_pfx.strip("/")
                             mounts[mod_str.replace(".", "/")] = clean_pfx
                             mounts[mod_str.rsplit(".", 1)[-1]] = clean_pfx
+
+    mounted: dict[tuple[str, str], list[str]] = defaultdict(list)
+
+    def walk(key: tuple[str, str], inherited: str, seen: set[tuple[str, str]]) -> None:
+        if key in seen:
+            return
+        seen = seen | {key}
+        mounted[key].append(inherited)
+        base = _chain_prefix(inherited, own_prefix.get(key, ""))
+        for child, inc in children.get(key, ()):
+            walk(child, _chain_prefix(base, inc), seen)
+
+    for child, inc in app_mounts:
+        walk(child, inc, set())
+
+    for (rel, _var), prefixes in mounted.items():
+        chosen = ""
+        for prefix in prefixes:
+            if prefix and (not chosen or len(prefix) >= len(chosen)):
+                chosen = prefix
+        if not chosen:
+            continue
+        no_ext = rel[:-3] if rel.endswith(".py") else rel
+        _record_mount(mounts, no_ext, chosen)
+        stem = Path(rel).stem
+        if stem not in ("urls", "routes", "router", "views", "__init__"):
+            _record_mount(mounts, stem, chosen)
+
+    # Fallback for include_router targets that import resolution could not bind.
+    for resolved, pfx, _src in unresolved_includes:
+        if not pfx:
+            continue
+        stem = resolved.rsplit(".", 1)[-1]
+        _record_mount(mounts, stem, pfx)
+        _record_mount(mounts, resolved.replace(".", "/"), pfx)
+
     return mounts
 
 
@@ -2046,6 +2353,7 @@ def extract_repo_metadata(
     repo: Path,
     files: list[str],
     roots: list[str],
+    excludes: list[str] | None = None,
 ) -> dict[str, Any]:
     """Extract entries (api/page/call), DB tables, Java impl bridges, statuses, external hints.
 
@@ -2059,6 +2367,7 @@ def extract_repo_metadata(
       api_global_prefix: str
       depends_edges: list[tuple[source_file, handler, target_symbol]]
     """
+    excludes = [p for p in (excludes or []) if p]
     entries: dict[str, list[dict[str, Any]]] = defaultdict(list)
     file_tables: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     file_externals: dict[str, set[str]] = defaultdict(set)
@@ -2080,13 +2389,11 @@ def extract_repo_metadata(
                 api_global_prefix = m.group(1)
                 break
 
-    # Scan MyBatis Mapper XML files across repo (outside CODE_SUFFIX)
+    # Scan MyBatis Mapper XML files across repo (outside CODE_SUFFIX).
+    # Honor --exclude and do not follow directory symlinks (rglob can loop).
     xml_tables_by_ns: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     xml_tables_by_method: dict[tuple[str, str], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-    for xml_path in repo.rglob("*.xml"):
-        rel = str(xml_path.relative_to(repo)).replace("\\", "/")
-        if any(seg in rel.split("/") for seg in ("target", "build", "node_modules", ".git", ".idea", ".codemap")):
-            continue
+    for rel, xml_path in _iter_xml_files(repo, excludes):
         if "mapper" not in rel.lower() and "dao" not in rel.lower():
             continue
         try:
